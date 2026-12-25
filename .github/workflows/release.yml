@@ -36,6 +36,11 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           ./package.sh .
+      - name: Try it in the real Decky Loader
+        if: steps.version.outputs.new
+        run: |
+          sudo /usr/bin/python3 -m pip install --quiet --break-system-packages aiohttp
+          sudo PATH=/usr/bin:/bin:/usr/sbin:/sbin tests/decky.sh "Native-Browser-Decky-${{ steps.version.outputs.version }}.zip"
       - name: Publish
         if: steps.version.outputs.new
         env:

@@ -12,12 +12,13 @@ import secrets
 import signal
 import struct
 import tempfile
-import termios
 import time
 
 import aiohttp
 import aiohttp.web
 
+# TIOCSWINSZ. Decky's own Python has no termios module
+SET_SIZE = 0x5414
 LARGEST = 4 * 1024 * 1024
 ASSETS = {"xterm.js": "text/javascript", "xterm.css": "text/css", "addon-fit.js": "text/javascript"}
 folder = Path(__file__).resolve().parent / "pages"
@@ -188,7 +189,7 @@ class Terminal:
             elif message.type == aiohttp.WSMsgType.TEXT and self.master is not None:
                 size = json.loads(message.data)
                 rows, columns = (max(2, min(500, int(size.get(key, 24)))) for key in ("rows", "columns"))
-                fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+                fcntl.ioctl(self.master, SET_SIZE, struct.pack("HHHH", rows, columns, 0, 0))
         if self.socket is socket:
             self.socket = None
             self.left = time.monotonic()
