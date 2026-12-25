@@ -17,13 +17,16 @@
   const install = () => {
     removeEventListener('pointerdown', install, true);
     removeEventListener('keydown', install, true);
-    if (window.open === original) window.open = open;
+    if (window.open === original && !checking()) window.open = open;
   };
   addEventListener('pointerdown', install, true);
   addEventListener('keydown', install, true);
+  // Next to a box that checks visitors, nothing here may be changed
+  const checking = () => !!document.querySelector('script[src^="https://challenges.cloudflare.com/"]') &&
+    (/(log|sign)[-_]?(in|on|up)\b|regist|\bauth|account|password|captcha|verify/i.test(location.href) || !!document.querySelector('[name="cf-turnstile-response"]'));
   function open(address = '', target = '_blank', ...rest) {
     const name = String(target || '_blank');
-    if (here.has(name.toLowerCase()) || (name in window && window[name]?.window)) return original.call(window, address, target, ...rest);
+    if (checking() || here.has(name.toLowerCase()) || (name in window && window[name]?.window)) return original.call(window, address, target, ...rest);
     let done = !!address && String(address) !== 'about:blank' && show(address, rest[0]);
     if (!done && address && !/^about:blank/.test(address)) return original.call(window, address, target, ...rest);
     // Many sites open an empty window first and fill in its address later.

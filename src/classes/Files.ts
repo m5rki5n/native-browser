@@ -1,4 +1,6 @@
 import { backendService } from './BackendService'
+import { toaster } from '../lib/toaster'
+import type { Download } from './Host'
 
 export interface FileEntry {
     name: string
@@ -8,6 +10,8 @@ export interface FileEntry {
     /** The browser can show it */
     opens: boolean
     archive: boolean
+    /** Looks like a program */
+    runs: boolean
 }
 
 export interface FileListing {
@@ -18,7 +22,7 @@ export interface FileListing {
     places: { name: string, path: string }[]
 }
 
-type Action = 'list' | 'create' | 'rename' | 'place' | 'remove' | 'extract' | 'share'
+type Action = 'list' | 'create' | 'rename' | 'place' | 'remove' | 'extract' | 'share' | 'progress' | 'cancel' | 'launch'
 
 export const files = {
     async call<Result = void>(action: Action, args: { [name: string]: unknown }) {
@@ -28,3 +32,44 @@ export const files = {
         return response.result.result as Result
     },
 }
+
+/** The archive being unpacked. It goes on when the file manager is closed. */
+class Unpacking {
+    entry?: Download
+    private listeners = new Set<() => void>()
+
+    listen(listener: () => void) {
+        this.listeners.add(listener)
+        return () => { this.listeners.delete(listener) }
+    }
+
+    async start(path: string) {
+        if (this.entry) {
+            toaster.show('One at a time', 'Wait until the other archive is unpacked')
+            return
+        }
+        const name = path.split('/').pop()!
+        this.entry = { id: 'unpacking', name: `Unpacking ${name}`, received: 0, total: 0, state: 'active' } as Download
+        this.changed()
+        const timer = setInterval(async () => {
+            const now = await files.call<{ done: number, total: number, seconds: number } | null>('progress', {}).catch(() => null)
+            if (!now || !this.entry) return
+            this.entry = { ...this.entry, received: now.done, total: now.total, speed: now.seconds > 1 ? now.done / now.seconds : 0 }
+            this.changed()
+        }, 500)
+        try {
+            toaster.show('Unpacked', await files.call<string>('extract', { path }))
+        } catch (e: any) {
+            if (e.message !== 'Cancelled') toaster.show('Could not unpack it', e.message)
+        }
+        clearInterval(timer)
+        this.entry = undefined
+        this.changed()
+    }
+
+    cancel() { void files.call('cancel', {}).catch(() => { }) }
+
+    private changed() { this.listeners.forEach(listener => listener()) }
+}
+
+export const unpacking = new Unpacking()

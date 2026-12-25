@@ -3,11 +3,12 @@ import { VFC, useCallback, useEffect, useRef, useState } from 'react'
 import { FaFile, FaFileArchive, FaFileAlt, FaFileImage, FaFilePdf, FaFileVideo, FaFolder, FaHdd, FaMusic } from 'react-icons/fa'
 import BrowserTabHandler from '../classes/BrowserTabHandler'
 import { TabManager } from '../classes/TabManager'
-import { FileEntry, FileListing, files } from '../classes/Files'
+import { FileEntry, FileListing, files, unpacking } from '../classes/Files'
 import { host } from '../classes/Host'
 import { DownloadRow, size } from './DownloadRow'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
+import { addToSteam } from './AddToSteamModal'
 import { openInApp } from './OpenWithModal'
 import { toaster } from '../lib/toaster'
 
@@ -54,7 +55,8 @@ const FileMenu: VFC<FileMenuProps> = ({ folder, entry, open, run, toggleHidden, 
         <Menu label={entry?.name ?? 'Folder'}>
             {entry && (entry.folder || entry.opens) && <MenuItem onClick={open}>Open</MenuItem>}
             {entry && !entry.folder && <MenuItem onClick={() => void openInApp(path!, { file: true })}>Open With…</MenuItem>}
-            {entry?.archive && <MenuItem onClick={() => run(files.call('extract', { path }), 'Unpacked')}>Unpack Here</MenuItem>}
+            {entry?.archive && <MenuItem onClick={() => void unpacking.start(path!)}>Unpack Here</MenuItem>}
+            {entry?.runs && <MenuItem onClick={() => void addToSteam(path!)}>Add to Steam</MenuItem>}
             {entry && <MenuItem onClick={() => showModal(<NameModal title='Rename' name={entry.name} onSave={name => run(files.call('rename', { path, name }))} />)}>Rename</MenuItem>}
             {entry && <MenuItem onClick={() => { clipboard = { path: path!, name: entry.name, copy: false }; run(Promise.resolve()) }}>Cut</MenuItem>}
             {entry && <MenuItem onClick={() => { clipboard = { path: path!, name: entry.name, copy: true }; run(Promise.resolve()) }}>Copy</MenuItem>}
@@ -106,6 +108,14 @@ export const FilesPage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHand
         if (state === 'done') void load(at.current)
     }), [load])
 
+    useEffect(() => {
+        let busy = !!unpacking.entry
+        return unpacking.listen(() => {
+            refresh(count => count + 1)
+            if (busy !== !!unpacking.entry) { busy = !busy; void load(at.current) }
+        })
+    }, [load])
+
     const run = async (action: Promise<unknown>, done?: string) => {
         setBusy(true)
         try { await action; if (done) toaster.show(done, '') } catch (e: any) { toaster.show('That did not work', e.message) }
@@ -116,7 +126,7 @@ export const FilesPage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHand
     const open = async (entry: FileEntry) => {
         const path = `${listing!.path}/${entry.name}`
         if (entry.folder) return load(path)
-        if (entry.archive) return showMenu(entry)
+        if (entry.archive || entry.runs) return showMenu(entry)
         if (!entry.opens) return void openInApp(path, { file: true, direct: true })
         try { void tabManager.createTab(await files.call<string>('share', { path }), undefined, tabManager.activeTab) } catch (e: any) { toaster.show('Could not open it', e.message) }
     }
@@ -157,6 +167,7 @@ export const FilesPage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHand
                 </DialogButton>)}
                 <div className='nb-free'>{size(listing.free)} free</div>
             </Focusable>
+            {unpacking.entry && <DownloadRow entry={unpacking.entry} activeTab='' onChange={() => { }} onCancel={() => unpacking.cancel()} />}
             {inDownloads && unfinished.map(entry => <DownloadRow key={entry.id} entry={entry} activeTab={tabManager.activeTab} onChange={() => refresh(count => count + 1)} />)}
             <div className='nb-title nb-path'>{inDownloads ? 'Downloads' : listing.path.split('/').slice(-3).join(' / ')}{busy ? ' · Working…' : ''}</div>
             {error && <div className='nb-detail'>{error}</div>}

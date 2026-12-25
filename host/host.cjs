@@ -26,6 +26,9 @@ const patterns = [...['Document', 'Image', 'Script', 'XHR', 'Fetch', 'Ping'].map
 const tell = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const log = (...parts) => process.stderr.write(parts.join(' ') + '\n');
 // Checks for real visitors. They need an untouched browser, so everything here keeps out of their frames.
+// Cloudflare's "verify you are human" box, and pages that are likely to have one
+const isBox = (url) => /^https:\/\/challenges\.cloudflare\.com\//.test(url || '');
+const isForm = (url) => /(log|sign)[-_]?(in|on|up)\b|regist|\bauth|account|password|captcha|verify/i.test(url || '');
 const isCheck = (url) => /^https:\/\/(challenges\.cloudflare\.com|([^/]+\.)?hcaptcha\.com|(www\.)?(google|recaptcha)\.(com|net)\/recaptcha)(\/|$)/.test(url || '') || /^https?:\/\/[^/]+\/cdn-cgi\/challenge-platform\//.test(url || '');
 // What a link tells the next site about the page it is on, by the same rules as any browser
 function referrerFor(from, to, policy) {
@@ -139,14 +142,19 @@ class Tab {
   }
 
   // Lets go of the page completely while it checks the visitor, and comes back when it is through.
-  standBack(url) {
+  // With "within", the check is a box in a page that stays, so the next address is the sign that it is over.
+  async standBack(url, within = false) {
     if (this.standingBack) return;
     this.standingBack = true;
+    // What stays in the page must not send anything here any more
+    if (within) await Promise.race([Promise.all([...this.sessions.values()].flatMap((session) => [...session.contexts.keys()].map((contextId) =>
+      session.call('Runtime.evaluate', { expression: 'globalThis.sb?.rest?.()', contextId }).catch(() => {})))), new Promise((resolve) => setTimeout(resolve, 150))]);
     this.setScroll(0);
     this.setLoading(false);
     this.url = url;
     this.mainContext = undefined;
     this.connection.close();
+    wheelIfNeeded();
     log('check for visitors, standing back', hostname(url));
     this.report('letting the site check you');
     tell({ t: 'page', id: this.id, url, host: hostname(url), blocking: false, blocked: 0 });
@@ -159,11 +167,11 @@ class Tab {
       // The check has a title of its own, in the visitor's language. The site itself has another.
       const title = page?.title || '';
       if (Date.now() - started > 600 && !checkTitle && title && title !== page.url && !page.url.endsWith(title)) checkTitle = title;
-      const elsewhere = page && hostname(page.url) !== hostname(url);
+      const elsewhere = page && (within ? page.url.split('#')[0] !== url.split('#')[0] : hostname(page.url) !== hostname(url));
       // After a minute, come back in any case: the check may have been over before its title was seen
-      if (elsewhere || Date.now() - started > 60000 || (checkTitle && title && title !== checkTitle && !page.url.endsWith(title))) {
+      if (elsewhere || Date.now() - started > (within ? 900000 : 60000) || (!within && checkTitle && title && title !== checkTitle && !page.url.endsWith(title))) {
         await new Promise((resolve) => setTimeout(resolve, 400));
-        if (tabs.get(this.id) === this) { log('check passed', hostname(url)); await attach(this.id, this.targetId); if (activeTab === this.id) void tabs.get(this.id)?.ensure(); }
+        if (tabs.get(this.id) === this) { log('check passed', hostname(url)); await attach(this.id, this.targetId); wheelIfNeeded(); if (activeTab === this.id) void tabs.get(this.id)?.ensure(); }
         return;
       }
       setTimeout(look, 400);
@@ -313,6 +321,7 @@ class Tab {
     }
     if (isCheck(request.url)) {
       await call('Fetch.continueRequest', { requestId });
+      if (isBox(request.url) && !(resourceType === 'Document' && main) && (resourceType === 'Document' || isForm(this.url))) { await this.standBack(this.url, true); return; }
       // A frame that turned into a check only now
       if (session.sessionId && resourceType === 'Document') await this.connection.send('Target.detachFromTarget', { sessionId: session.sessionId }).catch(() => {});
       return;
@@ -431,6 +440,7 @@ class Tab {
 
   // The page scrolls itself, in step with its own frames. It only needs to hear about changes, and that this still runs.
   setScroll(speed) {
+    if (this.standingBack) { clearInterval(this.scrollTimer); clearInterval(this.wheelTimer); this.wheelTimer = undefined; return; }
     this.scrollSpeed = speed;
     clearInterval(this.scrollTimer);
     const send = () => void this.latest('scroll', () => this.askToScroll());
@@ -602,6 +612,9 @@ async function attach(id, targetId, url) {
   tell({ t: 'attached', id, error: 'Page not found' });
 }
 
+// A page left alone cannot scroll itself for us, so the virtual mouse turns its wheel
+function wheelIfNeeded() { pointer.send({ t: 'wheel', on: !!tabs.get(activeTab)?.standingBack }); }
+
 setInterval(() => void tabs.get(activeTab)?.ensure(), 1500);
 
 let mouseOpen = false;
@@ -628,6 +641,7 @@ const commands = {
     before?.setScroll(0);
     activeTab = id;
     pointer.setActive(!!id);
+    wheelIfNeeded();
     if (id) { tabs.get(id)?.setQuiet(pointer.suspended); }
     clearTimeout(mouseTimer);
     if (id) openMouse(true);

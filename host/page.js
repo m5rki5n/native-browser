@@ -4,7 +4,9 @@
   // Checks for real visitors need to be left alone
   if (/(^|\.)(challenges\.cloudflare|hcaptcha|recaptcha)\.(com|net)$/.test(location.hostname) || /^\/recaptcha\//.test(location.pathname)) return;
   const root = window === window.top;
-  const post = (message) => { try { send(JSON.stringify(message)); } catch {} };
+  // Set while a check for visitors is on the page. The browser's own ways of doing things take over.
+  let resting = false;
+  const post = (message) => { if (!resting) try { send(JSON.stringify(message)); } catch {} };
   const isYouTube = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
 
   // --- Text fields ---------------------------------------------------------
@@ -52,7 +54,7 @@
   // Leaving for an app uses up the browser's own note of the click, so keep one
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, (event) => { if (event.isTrusted) globalThis.lastPress = Date.now(); }, true);
   addEventListener('click', (event) => {
-    if (event.defaultPrevented || event.button || !event.isTrusted) return;
+    if (resting || event.defaultPrevented || event.button || !event.isTrusted) return;
     const link = event.composedPath().find((node) => node.tagName === 'A' && node.href);
     if (!link || !forApps.test(link.href)) return;
     event.preventDefault();
@@ -62,7 +64,7 @@
   // Links that ask for a new window become tabs, also when a script clicks them for the user.
   const sameTab = (name) => !name || /^_(self|top|parent)$/i.test(name) || !!document.querySelector(`iframe[name="${CSS.escape(name)}"]`);
   addEventListener('click', (event) => {
-    if (event.defaultPrevented || event.button || !(event.isTrusted || navigator.userActivation?.isActive)) return;
+    if (resting || event.defaultPrevented || event.button || !(event.isTrusted || navigator.userActivation?.isActive)) return;
     const link = event.composedPath().find((node) => node.tagName === 'A' && node.href);
     if (!link || !/^https?:$/.test(link.protocol) || link.hasAttribute('download')) return;
     if (sameTab(link.target || document.querySelector('base[target]')?.target) && !event.ctrlKey && !event.metaKey && !event.shiftKey) return;
@@ -70,13 +72,14 @@
     post({ m: 'tab', url: link.href, from: location.href, policy: /\bnoreferrer\b/i.test(link.rel) ? 'no-referrer' : link.referrerPolicy || document.querySelector('meta[name="referrer" i]')?.content });
   });
   addEventListener('submit', (event) => {
+    if (resting) return;
     if (!sameTab(event.submitter?.formTarget || event.target.target)) { event.target.target = '_self'; if (event.submitter?.formTarget) event.submitter.formTarget = '_self'; }
   }, true);
 
   // --- Right-click menu ------------------------------------------------------
   // Sites with a menu of their own, such as document editors, keep it.
   addEventListener('contextmenu', (event) => {
-    if (!event.isTrusted || event.defaultPrevented) return;
+    if (resting || !event.isTrusted || event.defaultPrevented) return;
     event.preventDefault();
     const path = event.composedPath();
     const field = path.find((node) => node.nodeType === 1 && editable(node));
@@ -344,6 +347,7 @@
   if (isYouTube) setInterval(skipAds, 750);
 
   globalThis.sb = {
+    rest() { resting = true; scroll(0); },
     at: draw,
     scroll,
     quiet,

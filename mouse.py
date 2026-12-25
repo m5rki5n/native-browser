@@ -5,7 +5,7 @@ import os
 import struct
 
 EV_KEY, EV_REL = 1, 2
-REL_X, REL_Y = 0, 1
+REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES = 0, 1, 8, 11
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
 UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
 UI_DEV_SETUP = 0x405C5503
@@ -33,7 +33,7 @@ class Mouse:
             fcntl.ioctl(self.file, UI_SET_EVBIT, kind)
         for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
             fcntl.ioctl(self.file, UI_SET_KEYBIT, button)
-        for axis in (REL_X, REL_Y):
+        for axis in (REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES):
             fcntl.ioctl(self.file, UI_SET_RELBIT, axis)
         fcntl.ioctl(self.file, UI_DEV_SETUP, struct.pack("HHHH80sI", BUS_VIRTUAL, 0x4E42, 1, 1, b"Native Browser pointer", 0))
         fcntl.ioctl(self.file, UI_DEV_CREATE)

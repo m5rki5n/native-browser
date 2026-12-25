@@ -2,6 +2,7 @@
 
 Runs as a program of its own with the system's Python, so that a broken archive cannot take the plugin down.
 Usage: unpack.py folder file [more parts of the same archive]. Exit code 3 means that the system has no libarchive.
+Writes how many bytes of the archive it has read, one number per line.
 """
 
 import ctypes
@@ -9,6 +10,7 @@ import ctypes.util
 import locale
 import os
 import sys
+import time
 
 EOF, OK, WARN = 1, 0, -20
 FILE, FOLDER, LINK, KINDS = 0o100000, 0o040000, 0o120000, 0o170000
@@ -44,7 +46,7 @@ def unpack(folder, parts):
             ("archive_read_new", pointer, []), ("archive_write_disk_new", pointer, []), ("archive_error_string", text, [pointer]),
             ("archive_read_support_filter_all", number, [pointer]), ("archive_read_support_format_all", number, [pointer]),
             ("archive_read_open_filenames", number, [pointer, ctypes.POINTER(text), ctypes.c_size_t]),
-            ("archive_read_next_header", number, [pointer, ctypes.POINTER(pointer)]), ("archive_read_has_encrypted_entries", number, [pointer]),
+            ("archive_filter_bytes", ctypes.c_int64, [pointer, number]), ("archive_read_next_header", number, [pointer, ctypes.POINTER(pointer)]), ("archive_read_has_encrypted_entries", number, [pointer]),
             ("archive_entry_pathname", text, [pointer]), ("archive_entry_symlink", text, [pointer]), ("archive_entry_hardlink", text, [pointer]),
             ("archive_entry_filetype", ctypes.c_uint, [pointer]), ("archive_entry_is_encrypted", number, [pointer]),
             ("archive_entry_set_perm", None, [pointer, ctypes.c_uint]), ("archive_entry_perm", ctypes.c_uint, [pointer]),
@@ -68,7 +70,7 @@ def unpack(folder, parts):
     os.chdir(folder)
     if lib.archive_read_open_filenames(source, names, 1 << 20) != OK:
         stop(source)
-    done = 0
+    done, told = 0, 0.0
     block, size, offset = pointer(), ctypes.c_size_t(), ctypes.c_int64()
     while (state := lib.archive_read_next_header(source, ctypes.byref(entry))) != EOF:
         if state < WARN:
@@ -95,6 +97,9 @@ def unpack(folder, parts):
         while hard is None and kind == FILE and (state := lib.archive_read_data_block(source, ctypes.byref(block), ctypes.byref(size), ctypes.byref(offset))) != EOF:
             if state < WARN:
                 stop(source)
+            if time.monotonic() - told > 0.25:
+                told = time.monotonic()
+                print(lib.archive_filter_bytes(source, -1), flush=True)
             if lib.archive_write_data_block(disk, block, size, offset) < 0:
                 stop(disk)
         if lib.archive_write_finish_entry(disk) < WARN:

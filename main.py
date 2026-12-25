@@ -231,7 +231,7 @@ class Plugin:
         logger.info("interface: %s", str(text)[:1000])
 
     async def files(self, action: str, arguments: dict):
-        actions = {"list", "create", "rename", "place", "remove", "extract", "share"}
+        actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch"}
         if action not in actions:
             return {"error": "Unknown action"}
         try:

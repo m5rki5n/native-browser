@@ -9,7 +9,7 @@ export const size = (bytes: number) => bytes < 1024 ? `${Math.round(bytes)} B` :
 const timeLeft = (seconds: number) => seconds < 60 ? `${Math.max(1, Math.round(seconds))} s left` : seconds < 3600 ? `${Math.round(seconds / 60)} min left` : `${(seconds / 3600).toFixed(1)} h left`
 
 /** One download that is running or did not finish */
-export const DownloadRow: VFC<{ entry: Download, activeTab: string, onChange: () => void }> = ({ entry, activeTab, onChange }) => {
+export const DownloadRow: VFC<{ entry: Download, activeTab: string, onChange: () => void, onCancel?: () => void }> = ({ entry, activeTab, onChange, onCancel }) => {
     const { state, received, total, speed } = entry
     const running = state === 'active'
     const share = total > 0 ? Math.min(1, received / total) : 0
@@ -38,7 +38,7 @@ export const DownloadRow: VFC<{ entry: Download, activeTab: string, onChange: ()
                 <div className='nb-detail'><span>{details}</span>{running && total > 0 && <span>{Math.floor(share * 100)}%</span>}</div>
                 {running && <div className='nb-bar'>{total > 0 ? <div style={{ width: `${share * 100}%` }} /> : <div className='nb-unknown' />}</div>}
             </div>
-            {running ? <DialogButton onClick={() => host.send({ t: 'cancel-download', download: entry.id })}><FaTimes /></DialogButton> : <>
+            {running ? <DialogButton onClick={() => onCancel ? onCancel() : host.send({ t: 'cancel-download', download: entry.id })}><FaTimes /></DialogButton> : <>
                 {entry.url && <DialogButton onClick={() => {
                     host.forgetDownload(entry.id)
                     host.send({ t: 'retry', id: activeTab, url: entry.url })

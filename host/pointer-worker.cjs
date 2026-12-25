@@ -37,6 +37,8 @@ let rest = [0, 0];
 let smooth = [0, 0];
 let travelled = 0;
 let scrolling = 0;
+let wheel = false;
+let turned = 0;
 let last = 0;
 let timer;
 
@@ -80,6 +82,13 @@ function step() {
   smooth = smooth.map((value, axis) => target[axis] ? value + (target[axis] - value) * ease : Math.abs(target[1 - axis]) ? value * (1 - ease) : 0);
   const [x, y] = smooth;
   setScroll(Math.round(curve(0, axes[3])[1] * 50) / 50);
+  if (wheel && system && scrolling) {
+    // 120 is one notch of a wheel. Newer systems also take the steps in between.
+    const amount = Math.trunc(scrolling * elapsed * 2.4);
+    const notches = Math.trunc((turned + amount) / 120);
+    turned = turned + amount - notches * 120;
+    if (amount) mouse([2, 11, -amount], ...(notches ? [[2, 8, -notches]] : []));
+  }
   if (!x && !y) return;
   if (!travelled) say({ t: 'used' });
   if (!system) { travelled += 1; say({ t: 'by', x: x * elapsed * 0.95 * speed, y: y * elapsed * 0.95 * speed }); return; }
@@ -95,6 +104,7 @@ const actions = {
   active: ({ on }) => { stop(); active = on; controller.setEnabled(on); },
   suspend: ({ on }) => { suspended = on; if (on) stop(); else setAxes(axes, fromController); },
   system: ({ on }) => { system = on; },
+  wheel: ({ on }) => { wheel = on; turned = 0; },
   speed: ({ value }) => { speed = value; },
   press: ({ button, down }) => {
     mouse([1, keys[button], down ? 1 : 0]);

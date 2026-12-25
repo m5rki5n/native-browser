@@ -1,14 +1,19 @@
 """The file manager's view of the user's own files. Everything outside the home folder and drives is off limits."""
 
+import configparser
 import datetime
+import io
 import mimetypes
 import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tarfile
+import threading
+import time
 import urllib.parse
 import zipfile
 
@@ -17,6 +22,22 @@ ARCHIVES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".
 VIEWABLE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico", ".mp4", ".webm", ".m4v", ".mov", ".mp3", ".ogg",
             ".opus", ".flac", ".wav", ".m4a", ".pdf", ".txt", ".log", ".md", ".json", ".xml", ".csv", ".ini", ".cfg", ".conf", ".html", ".htm"}
 AS_TEXT = {".log", ".md", ".ini", ".cfg", ".conf", ".csv", ".txt", ".xml", ".json"}
+
+
+RUNS = {".exe", ".sh", ".appimage", ".desktop", ".x86_64", ".x86", ".aarch64", ".arm64", ".run"}
+
+
+class Watched(io.BufferedReader):
+    """A file that can say how far it was read, and that can be told to stop."""
+
+    def __init__(self, path):
+        super().__init__(io.FileIO(path), 1 << 20)
+        self.stopped = False
+
+    def read(self, *amount):
+        if self.stopped:
+            raise FileError("Cancelled")
+        return super().read(*amount)
 
 
 class FileError(Exception):
@@ -29,6 +50,8 @@ class Files:
         self.trash = self.home / ".local/share/Trash"
         self.environment = environment
         self.shared = {}
+        self.job = None
+        self.lock = threading.Lock()
 
     def drives(self):
         found = []
@@ -94,9 +117,9 @@ class Files:
                 try:
                     info = item.stat()
                     entries.append({"name": item.name, "folder": item.is_dir(), "size": info.st_size, "changed": int(info.st_mtime),
-                                    "opens": Path(item.name).suffix.lower() in VIEWABLE, "archive": item.name.lower().endswith(ARCHIVES)})
+                                    "opens": Path(item.name).suffix.lower() in VIEWABLE, "archive": item.name.lower().endswith(ARCHIVES), "runs": self.runs(Path(item.path))})
                 except OSError:
-                    entries.append({"name": item.name, "folder": False, "size": 0, "changed": 0, "opens": False, "archive": False})
+                    entries.append({"name": item.name, "folder": False, "size": 0, "changed": 0, "opens": False, "archive": False, "runs": False})
         top = real == self.home or real in self.drives()
         return {"path": str(real), "parent": None if top else str(real.parent), "entries": entries, "free": shutil.disk_usage(real).free,
                 "places": [{"name": "Downloads", "path": str(self.home / "Downloads")}, {"name": "Home", "path": str(self.home)},
@@ -152,12 +175,46 @@ class Files:
             raise
 
     def run(self, command, unavailable=None):
-        done = subprocess.run(command, capture_output=True, env={**self.environment, "LC_ALL": "C.UTF-8"}, timeout=3600)
-        if done.returncode == unavailable:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env={**(self.environment or os.environ), "LC_ALL": "C.UTF-8"})
+        self.job["stop"] = process.kill
+        if self.job["stopped"]:
+            process.kill()
+        problem = []
+        listen = threading.Thread(target=lambda: problem.append(process.stderr.read()), daemon=True)
+        listen.start()
+        for line in process.stdout:
+            if line.strip().isdigit():
+                self.job["done"] = int(line)
+        process.wait()
+        listen.join()
+        if self.job["stopped"]:
+            raise FileError("Cancelled")
+        if process.returncode == unavailable:
             return False
-        if done.returncode:
-            raise FileError(done.stderr.decode(errors="replace").strip()[-200:] or "The archive is damaged")
+        if process.returncode:
+            raise FileError(problem[0].decode(errors="replace").strip()[-200:] or "The archive is damaged")
         return True
+
+    def progress(self):
+        """How far unpacking is, in bytes of the archive. Nothing if nothing is being unpacked."""
+        job = self.job
+        if not job:
+            return None
+        done = job["done"]
+        if job["file"]:
+            try:
+                done = job["file"].tell()
+            except ValueError:
+                done = job["total"]
+        return {"name": job["name"], "done": min(done, job["total"]), "total": job["total"], "seconds": time.monotonic() - job["started"]}
+
+    def cancel(self):
+        job = self.job
+        if job:
+            job["stopped"] = True
+            if job["file"]:
+                job["file"].stopped = True
+            job["stop"]()
 
     @staticmethod
     def parts(source):
@@ -187,10 +244,28 @@ class Files:
         if not python:
             return False
         script = Path(__file__).resolve().parent / "unpack.py"
-        return self.run([python, "-I", str(script), str(target), *map(str, self.parts(source))], unavailable=3)
+        parts = self.parts(source)
+        self.job["total"] = sum(part.stat().st_size for part in parts)
+        return self.run([python, "-I", str(script), str(target), *map(str, parts)], unavailable=3)
 
     def extract(self, path):
-        source = self.existing(path)
+        if not self.lock.acquire(blocking=False):
+            raise FileError("Wait until the other archive is unpacked")
+        try:
+            source = self.existing(path)
+            self.job = {"name": source.name, "done": 0, "total": source.stat().st_size, "file": None, "stop": lambda: None, "stopped": False, "started": time.monotonic()}
+            return self.extract_now(source)
+        finally:
+            if self.job and self.job["file"]:
+                self.job["file"].close()
+            self.job = None
+            self.lock.release()
+
+    def watched(self, source):
+        self.job["file"] = Watched(source)
+        return self.job["file"]
+
+    def extract_now(self, source):
         suffix = next((end for end in ARCHIVES if source.name.lower().endswith(end)), None)
         if not suffix:
             raise FileError("This is not an archive")
@@ -199,10 +274,10 @@ class Files:
         target.mkdir()
         try:
             if suffix == ".zip":
-                with zipfile.ZipFile(source) as archive:
+                with zipfile.ZipFile(self.watched(source)) as archive:
                     archive.extractall(target)
             elif suffix.startswith((".tar", ".t")) and suffix != ".tar.zst" and hasattr(tarfile, "data_filter"):
-                with tarfile.open(source) as archive:
+                with tarfile.open(fileobj=self.watched(source)) as archive:
                     archive.extractall(target, filter="data")
             elif self.unpack(source, target):
                 pass
@@ -220,6 +295,46 @@ class Files:
                 raise FileError("It has a password, and the browser cannot unpack those") from error
             raise FileError(f"Could not unpack it: {error}") from error
         return target.name
+
+    @staticmethod
+    def runs(path):
+        """Whether it looks like a program, without opening it."""
+        suffix = path.suffix.lower()
+        return path.is_file() and (suffix in RUNS or (not suffix and os.access(path, os.X_OK)))
+
+    def launch(self, path):
+        """What Steam needs to know to add this program."""
+        source = self.existing(path)
+        if '"' in str(source) or "\n" in str(source):
+            raise FileError("Steam cannot use a path with quotes in it. Rename it first")
+        if not source.is_file():
+            raise FileError("This is not a program")
+        name = source.stem if source.suffix.lower() in RUNS else source.name
+        if re.fullmatch(r"(?i)(game|launcher|launch|start|run|play|main|setup|install|bin|app|client)([-_ ]?(x?64|x?86|win\d*))?", name):
+            name = source.parent.name
+        name = re.sub(r"[_\s]+", " ", name).strip() or source.name
+        if source.suffix.lower() == ".desktop":
+            config = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
+            config.optionxform = str
+            try:
+                config.read(source, encoding="utf-8")
+                entry = config["Desktop Entry"]
+                command = [part for part in shlex.split(entry["Exec"]) if not re.fullmatch(r"%[a-zA-Z]|@@u?", part)]
+                program = shutil.which(command[0], path="/usr/local/bin:/usr/bin:/bin") or command[0]
+            except (KeyError, IndexError, ValueError, configparser.Error, UnicodeDecodeError) as error:
+                raise FileError("This shortcut is damaged") from error
+            return {"name": entry.get("Name", name), "exe": f'"{program}"', "folder": f'"{entry.get("Path") or self.home}"', "options": shlex.join(command[1:]), "windows": False}
+        with source.open("rb") as file:
+            start = file.read(4)
+        windows = start[:2] == b"MZ"
+        if not windows and start != b"\x7fELF" and start[:2] != b"#!":
+            raise FileError("This is not a program")
+        if not windows and not os.access(source, os.X_OK):
+            try:
+                source.chmod(source.stat().st_mode | 0o100)
+            except OSError as error:
+                raise FileError("This drive does not allow running it") from error
+        return {"name": name, "exe": f'"{source}"', "folder": f'"{source.parent}"', "options": "", "windows": windows}
 
     def share(self, path):
         """A one-off address under which the browser can show this one file."""
