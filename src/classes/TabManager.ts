@@ -191,6 +191,9 @@ export class TabManager {
                 tab.page = { url: message.url, host: message.host, blocking: message.blocking, blocked: message.blocked }
                 this.remember(tab)
                 break
+            case 'memory':
+                toaster.show('Memory ran out', `${message.host} was closed so the system keeps working`)
+                break
             case 'popup':
                 if (tab) tab.popup = { url: message.url, host: message.host, referrer: message.referrer }
                 break

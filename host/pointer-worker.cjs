@@ -83,11 +83,11 @@ function step() {
   const [x, y] = smooth;
   setScroll(Math.round(curve(0, axes[3])[1] * 50) / 50);
   if (wheel && system && scrolling) {
-    // 120 is one notch of a wheel. Newer systems also take the steps in between.
-    const amount = Math.trunc(scrolling * elapsed * 2.4);
-    const notches = Math.trunc((turned + amount) / 120);
-    turned = turned + amount - notches * 120;
-    if (amount) mouse([2, 11, -amount], ...(notches ? [[2, 8, -notches]] : []));
+    // Whole notches, like any ordinary mouse
+    turned += scrolling * elapsed * 0.02;
+    const notches = Math.trunc(turned);
+    turned -= notches;
+    if (notches) mouse([2, 11, -notches * 120], [2, 8, -notches]);
   }
   if (!x && !y) return;
   if (!travelled) say({ t: 'used' });

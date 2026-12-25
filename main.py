@@ -17,6 +17,7 @@ from apps import AppError, Apps  # noqa: E402
 from files import FileError, Files  # noqa: E402
 from mouse import Mouse  # noqa: E402
 from updates import Updates  # noqa: E402
+from watch import Watch  # noqa: E402
 
 # Decky only exposes its modules under their short names if it loaded them before this plugin.
 try:
@@ -57,6 +58,7 @@ class Bridge:
         self.detail = ""
         self.tasks = []
         self.mouse = Mouse()
+        self.watch = Watch(runtime_directory / "watch", clean_environment(), self.relieve)
 
     async def start(self):
         app = aiohttp.web.Application()
@@ -69,12 +71,14 @@ class Bridge:
         self.port = self.runner.addresses[0][1]
         self.ready.set()
         self.tasks.append(asyncio.create_task(self.run_helper()))
+        self.tasks.append(asyncio.create_task(self.watch.run()))
 
     async def stop(self):
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         await self.end_helper()
+        self.watch.end()
         self.mouse.close()
         await self.runner.cleanup()
 
@@ -87,6 +91,11 @@ class Bridge:
         if path.suffix.lower() in {".html", ".htm", ".svg"}:
             headers["Content-Security-Policy"] = "sandbox"
         return aiohttp.web.FileResponse(path, headers=headers)
+
+    async def relieve(self):
+        logger.info("Memory is gone, closing the page")
+        if self.helper and self.helper.returncode is None:
+            self.helper.stdin.write(b'{"t":"relieve"}\n')
 
     async def open_mouse(self, wanted):
         reason = ""
@@ -182,6 +191,10 @@ class Bridge:
                         text = line.decode().rstrip()
                         if text.startswith('{"t":"mouse-open"'):
                             await self.open_mouse(json.loads(text)["open"])
+                        elif text.startswith('{"t":"watch"'):
+                            state = json.loads(text)
+                            self.watch.standing = state["check"]
+                            self.watch.set_shown(state["shown"])
                         elif '"t":"hello"' in text:
                             delay = 2
                             await self.set_status("running", text)
@@ -259,6 +272,16 @@ class Plugin:
             return {"result": await asyncio.get_running_loop().run_in_executor(None, lambda: getattr(apps, action)(**arguments))}
         except (AppError, FileError) as error:
             return {"error": str(error)}
+        except OSError as error:
+            return {"error": error.strerror or str(error)}
+
+    async def problem(self, save: bool = False):
+        if not save:
+            return {"froze": bridge.watch.froze}
+        try:
+            folder = files.home / "Downloads"
+            folder.mkdir(exist_ok=True)
+            return {"saved": await bridge.watch.report(folder / "Native-Browser-Report.txt", updates.version)}
         except OSError as error:
             return {"error": error.strerror or str(error)}
 

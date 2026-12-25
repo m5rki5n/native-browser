@@ -11,6 +11,7 @@ import { ConfirmDeleteDefaultTabModal } from "./ConfrimationModals";
 import { EnhancedSelector } from './generic/EnhancedSelector';
 import { status } from '../pluginState';
 import { kindName } from './OpenWithModal';
+import { ProblemSection } from './ProblemSection';
 import { UpdateSection } from './UpdateSection';
 import { rerenderBrowser } from './TabbedBrowser';
 import { killBrowser, openUrl } from '../lib/utils';
@@ -135,6 +136,7 @@ export const QAMContent: VFC = ({ }) => {
                                 onChange={value => { settingsManager.setSetting('pointerSpeed', value / 100); tabManager.sendSettings(); refresh(n => n + 1) }} />
                         </PanelSectionRow>
                     </PanelSection>
+                    <ProblemSection />
                     <PanelSection title="Default Tabs">
                         <PanelSectionRow style={{ marginLeft: '-16px', marginRight: '-16px' }}>
                             <ReorderableList<{ tab: string }>

@@ -15,6 +15,7 @@ import { pointer } from './classes/Pointer';
 import { PageInput } from './classes/PageInput';
 import { externalApps } from './classes/ExternalApps';
 import { updates } from './classes/Updates';
+import { askAboutFreeze } from './components/ProblemSection';
 import { toaster } from './lib/toaster';
 import { status } from './pluginState';
 import { initApi, removeApi } from './classes/Api';
@@ -31,6 +32,7 @@ export default definePlugin((serverApi: ServerAPI) => {
     initApi();
     settingsManager.settingsLoad!.then(() => externalApps.cleanUp())
     const stopUpdates = updates.start()
+    askAboutFreeze()
 
     appendStyles(SP_Window)
     serverApi.routerHook.addRoute(routePath, () => { return <TabbedBrowser tabManager={tabManager} /> })

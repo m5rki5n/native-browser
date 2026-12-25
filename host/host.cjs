@@ -613,7 +613,11 @@ async function attach(id, targetId, url) {
 }
 
 // A page left alone cannot scroll itself for us, so the virtual mouse turns its wheel
-function wheelIfNeeded() { pointer.send({ t: 'wheel', on: !!tabs.get(activeTab)?.standingBack }); }
+function wheelIfNeeded() {
+  const check = !!tabs.get(activeTab)?.standingBack;
+  pointer.send({ t: 'wheel', on: check });
+  tell({ t: 'watch', shown: !!activeTab, check });
+}
 
 setInterval(() => void tabs.get(activeTab)?.ensure(), 1500);
 
@@ -680,6 +684,18 @@ const commands = {
     }
     if (before === JSON.stringify([settings.adblock, settings.allowAds])) return;
     for (const tab of tabs.values()) await tab.resetFilters();
+  },
+  // Memory is gone. Leaving the page on screen gives back what it holds, before the whole system stops.
+  relieve: async () => {
+    const tab = tabs.get(activeTab);
+    if (!tab) return;
+    const target = (await (await fetch(endpoint + '/json', { signal: AbortSignal.timeout(5000) })).json()).find(({ id }) => id === tab.targetId);
+    if (!target?.webSocketDebuggerUrl || !/^http/.test(target.url)) return;
+    const connection = new Connection(target.webSocketDebuggerUrl);
+    await connection.opened;
+    await connection.send('Page.navigate', { url: 'about:blank' }).catch(() => {});
+    connection.close();
+    tell({ t: 'memory', id: tab.id, url: target.url, host: hostname(target.url) });
   },
   back: ({ id }) => { const tab = tabs.get(id); return tab?.standingBack ? tell({ t: 'plain-back', id }) : tab?.back(); },
   leave: async ({ id }) => {
