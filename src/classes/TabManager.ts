@@ -3,6 +3,7 @@ import { Navigation } from 'decky-frontend-lib'
 import { backendService } from './BackendService'
 import { Logger } from "../lib/log"
 import { homeToken, windowRouter } from "../init"
+import { historyOf } from '../lib/returnPath'
 import BrowserTabHandler, { OnCancelType } from "./BrowserTabHandler"
 import isURL from "validator/lib/isURL"
 import { v4 as uuidv4 } from "uuid"
@@ -259,7 +260,7 @@ export class TabManager {
             else note(`Steam does not allow keeping links from ${name}`)
         }
         // Whatever still gets through: leave Steam's page at once
-        const history: any = Object.values(this.windowRouter ?? {}).find((value: any) => typeof value?.listen === 'function' && value.location && typeof value.goBack === 'function')
+        const history: any = historyOf(this.windowRouter)
         const stop = history?.listen(() => {
             const { pathname, state } = history.location
             const url = state?.url ?? state?.state?.url

@@ -1,11 +1,9 @@
-import { Navigation } from 'decky-frontend-lib'
 import { backendService } from './BackendService'
 import { StorageOverview, storage } from './Files'
 import { settingsManager } from './SettingsManager'
 import { tabManager } from './TabManager'
-import { routePath } from '../init'
 import { note } from '../lib/diagnostics'
-import { status } from '../pluginState'
+import { ReturnPath, historyOf } from '../lib/returnPath'
 
 export interface AppChoice { id: string, name: string }
 export interface AppChoices { kind: string, apps: AppChoice[], others: AppChoice[] }
@@ -32,6 +30,7 @@ async function call<Result>(action: 'choices' | 'prepare' | 'forward' | 'all' | 
 class ExternalApps {
     private running = new Map<string, { shortcut: number, gameId: string, job: string }>()
     private opening = false
+    private way?: ReturnPath
     private watchers = new Set<() => void>()
 
     choices(target: string, file = false) { return call<AppChoices>('choices', { target, is_file: file }) }
@@ -108,6 +107,10 @@ class ExternalApps {
             throw new Error('Steam did not accept the app')
         }
         await wait(150)
+        // Only what was opened from the browser leads back to it
+        const history = tabManager.isShown ? historyOf(tabManager.windowRouter) : undefined
+        this.way?.drop()
+        const way = this.way = history && new ReturnPath(history, () => this.running.size > 0)
         await new Promise<void>((resolve, reject) => {
             const watch = SteamClient.GameSessions.RegisterForAppLifetimeNotifications(({ unAppID, bRunning }: any) => {
                 if (unAppID >>> 0 !== shortcut >>> 0) return
@@ -122,14 +125,14 @@ class ExternalApps {
                     note(`app closed: ${name}`)
                     void tellRecord(name, false)
                     void this.remove(shortcut)
-                    // Back to the page this came from
-                    setTimeout(() => { if (status.running && !tabManager.isShown) Navigation.Navigate(routePath) }, 300)
+                    way?.close()
                 }
             })
             const stop = () => { watch.unregister(); this.watchers.delete(stop) }
             this.watchers.add(stop)
             const timer = setTimeout(() => {
                 stop()
+                way?.close()
                 void tellRecord(name, false)
                 void this.remove(shortcut)
                 reject(new Error(`${name} did not start`))
@@ -164,7 +167,10 @@ class ExternalApps {
         for (const shortcut of left) await this.remove(shortcut)
     }
 
-    stop() { this.watchers.forEach(stop => stop()) }
+    stop() {
+        this.watchers.forEach(stop => stop())
+        this.way?.drop()
+    }
 }
 
 export const externalApps = new ExternalApps()
