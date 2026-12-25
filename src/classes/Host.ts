@@ -14,7 +14,7 @@ export interface Download {
 }
 
 export interface HostMessage {
-    t: 'status' | 'input' | 'pointer-mode' | 'menu' | 'script' | 'loading' | 'left' | 'plain-back' | 'fullscreen' | 'app' | 'icon' | 'attached' | 'detached' | 'page' | 'blocked' | 'edit' | 'open' | 'pointer' | 'home' | 'download'
+    t: 'status' | 'input' | 'pointer-mode' | 'menu' | 'script' | 'loading' | 'left' | 'plain-back' | 'fullscreen' | 'app' | 'popup' | 'icon' | 'attached' | 'detached' | 'page' | 'blocked' | 'edit' | 'open' | 'pointer' | 'home' | 'download'
     id?: string
     [key: string]: any
 }

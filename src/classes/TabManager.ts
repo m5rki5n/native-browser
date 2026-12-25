@@ -42,7 +42,7 @@ export class TabManager {
         this.defaultSearchEngine = SearchEngine.GOOGLE
     }
 
-    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string) => {
+    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string, referrer?: string) => {
         // Without a page to fade, everything below has to happen at once
         if (!this.closing && this.fadesOut) await this.leavePage()
         const id = uuidv4()
@@ -69,7 +69,8 @@ export class TabManager {
             tabHandler.showPageLayer(false)
         } else {
             await tabHandler.ready
-            browser.LoadURL(url)
+            // Sites often send visitors who come from nowhere to their home page
+            if (!(referrer && tabHandler.hasTarget && host.send({ t: 'visit', id, url, referrer }))) browser.LoadURL(url)
         }
         if (this.onNewTab) this.onNewTab()
     }
@@ -186,8 +187,12 @@ export class TabManager {
             case 'page':
                 if (!tab) break
                 if (tab.page.url !== message.url && tab.zoom !== 1) setTimeout(() => host.send({ t: 'zoom', id: tab.id, level: tab.zoom }), 300)
+                if (tab.page.url !== message.url) tab.popup = undefined
                 tab.page = { url: message.url, host: message.host, blocking: message.blocking, blocked: message.blocked }
                 this.remember(tab)
+                break
+            case 'popup':
+                if (tab) tab.popup = { url: message.url, host: message.host, referrer: message.referrer }
                 break
             case 'blocked':
                 if (tab) tab.page.blocked = message.blocked
@@ -209,7 +214,7 @@ export class TabManager {
                 if (tab && tab.id === this.activeTab && this.isShown) void openInApp(message.url, { from: message.host, direct: message.direct })
                 break
             case 'open':
-                if (tab) this.openFromPage(message.url, tab.id)
+                if (tab) this.openFromPage(message.url, tab.id, message.referrer)
                 break
             case 'download':
                 if (message.state === 'done') toaster.show('Download finished', message.name)
@@ -222,11 +227,11 @@ export class TabManager {
     private lastOpened = { url: '', time: 0 }
 
     /** Steam can report the same link in more than one way */
-    openFromPage(url: string, openerId?: string) {
+    openFromPage(url: string, openerId?: string, referrer?: string) {
         const now = performance.now()
         if (!status.running || !/^https?:/.test(url) || (url === this.lastOpened.url && now - this.lastOpened.time < 1200)) return
         this.lastOpened = { url, time: now }
-        void this.createTab(url, OnCancelType.NONE, openerId)
+        void this.createTab(url, OnCancelType.NONE, openerId, undefined, referrer)
     }
 
     /** While this browser is on screen, nothing on it may open Steam's own browser page instead */

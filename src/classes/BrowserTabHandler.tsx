@@ -46,6 +46,8 @@ export default class BrowserTabHandler {
     /** What B does on the home page, if not leaving the browser */
     homeBack?: () => void
     /** The tab whose link opened this one */
+    /** The last window this page wanted to open and was not allowed to */
+    popup?: { url: string, host: string, referrer?: string }
     openerId?: string
     page = { url: '', host: '', blocking: false, blocked: 0 }
     zoom = 1

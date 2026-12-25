@@ -197,6 +197,10 @@ export const BrowserContextMenu: VFC<BrowserContextMenuProps> = ({ menu, tabMana
                 <MenuItem onClick={() => { shortcuts.add({ title: activeTab.title || page.host, url: page.url }); toaster.show('Added to Shortcuts', activeTab.title) }}>
                     Add to Shortcuts
                 </MenuItem>}
+            {activeTab.popup &&
+                <MenuItem onClick={() => { const { url, referrer } = activeTab.popup!; activeTab.popup = undefined; tabManager.openFromPage(url, activeTab.id, referrer) }}>
+                    Open Blocked Window ({activeTab.popup.host})
+                </MenuItem>}
             <MenuItem disabled={!tabManager.closedUrls.length} onClick={() => tabManager.reopenTab()}>
                 Reopen Closed Tab
             </MenuItem>

@@ -67,7 +67,7 @@
     if (!link || !/^https?:$/.test(link.protocol) || link.hasAttribute('download')) return;
     if (sameTab(link.target || document.querySelector('base[target]')?.target) && !event.ctrlKey && !event.metaKey && !event.shiftKey) return;
     event.preventDefault();
-    post({ m: 'tab', url: link.href });
+    post({ m: 'tab', url: link.href, from: location.href, policy: /\bnoreferrer\b/i.test(link.rel) ? 'no-referrer' : link.referrerPolicy || document.querySelector('meta[name="referrer" i]')?.content });
   });
   addEventListener('submit', (event) => {
     if (!sameTab(event.submitter?.formTarget || event.target.target)) { event.target.target = '_self'; if (event.submitter?.formTarget) event.submitter.formTarget = '_self'; }
@@ -89,7 +89,8 @@
     }
     post({ m: 'menu', menu: {
       link: link && /^https?:/.test(link.href) ? link.href : '', image: /^(https?|data):/.test(source) ? source : '',
-      selection: selection.slice(0, 20000), editable: !!field,
+      selection: selection.slice(0, 20000), editable: !!field, from: location.href,
+      policy: /\bnoreferrer\b/i.test(link?.rel) ? 'no-referrer' : link?.referrerPolicy || document.querySelector('meta[name="referrer" i]')?.content,
     } });
   });
 

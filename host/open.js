@@ -6,11 +6,11 @@
   const original = window.open;
   const here = new Set(['_self', '_top', '_parent']);
   const forApps = /^(?!(?:https?|file|javascript|data|blob|about|chrome|devtools|view-source|filesystem|wss?|ftp|steam|steamlink):)[a-z][a-z0-9+.-]+:/i;
-  const show = (address) => {
+  const show = (address, features) => {
     let url;
     try { url = new URL(address, document.baseURI).href; } catch { return false; }
     if (!/^https?:/.test(url) && !forApps.test(url)) return false;
-    send(url);
+    send(/\bnoreferrer\b/i.test(features) ? url + '\nno-referrer' : url);
     return true;
   };
   // Only needed once the user does something. Until then the page has the browser's own, which some sites check for.
@@ -24,10 +24,10 @@
   function open(address = '', target = '_blank', ...rest) {
     const name = String(target || '_blank');
     if (here.has(name.toLowerCase()) || (name in window && window[name]?.window)) return original.call(window, address, target, ...rest);
-    let done = !!address && String(address) !== 'about:blank' && show(address);
+    let done = !!address && String(address) !== 'about:blank' && show(address, rest[0]);
     if (!done && address && !/^about:blank/.test(address)) return original.call(window, address, target, ...rest);
     // Many sites open an empty window first and fill in its address later.
-    const go = (next) => { if (!done) done = show(next); };
+    const go = (next) => { if (!done) done = show(next, rest[0]); };
     const place = { get href() { return 'about:blank'; }, set href(next) { go(next); }, assign: go, replace: go, reload() {}, toString: () => 'about:blank' };
     const stand = { closed: false, opener: window, name, close() { stand.closed = true; }, focus() {}, blur() {}, postMessage() {}, addEventListener() {}, removeEventListener() {},
       get location() { return place; }, set location(next) { go(next); }, document: { write() {}, close() {}, open() {} } };

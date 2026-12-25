@@ -11,6 +11,7 @@ interface PageMenuInfo {
     image: string
     selection: string
     editable: boolean
+    referrer?: string
 }
 
 async function copy(view: Window, text: string) {
@@ -31,7 +32,7 @@ export function showPageMenu(tabManager: TabManager, tab: BrowserTabHandler, inf
     showContextMenu(<PageMenu tabManager={tabManager} tab={tab} {...info} />)
 }
 
-const PageMenu: VFC<PageMenuProps> = ({ tabManager, tab, link, image, selection, editable }) => {
+const PageMenu: VFC<PageMenuProps> = ({ tabManager, tab, link, image, selection, editable, referrer }) => {
     useMenuHold()
     const view: Window = tabManager.windowRouter?.BrowserWindow ?? window
     // The page gets the focus back when the menu closes, and needs it for these
@@ -41,7 +42,7 @@ const PageMenu: VFC<PageMenuProps> = ({ tabManager, tab, link, image, selection,
     const item = (label: string, onClick: () => void) => <MenuItem onClick={onClick}>{label}</MenuItem>
     return (
         <Menu label='Page'>
-            {link && item('Open Link in New Tab', () => void tabManager.createTab(link, undefined, tab.id))}
+            {link && item('Open Link in New Tab', () => void tabManager.createTab(link, undefined, tab.id, undefined, referrer))}
             {link && item('Copy Link', () => void copy(view, link))}
             {image && item('Save Image', () => host.send({ t: 'save', id: tab.id, url: image }))}
             {image && !image.startsWith('data:') && item('Copy Image Address', () => void copy(view, image))}

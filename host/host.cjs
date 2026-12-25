@@ -27,6 +27,25 @@ const tell = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const log = (...parts) => process.stderr.write(parts.join(' ') + '\n');
 // Checks for real visitors. They need an untouched browser, so everything here keeps out of their frames.
 const isCheck = (url) => /^https:\/\/(challenges\.cloudflare\.com|([^/]+\.)?hcaptcha\.com|(www\.)?(google|recaptcha)\.(com|net)\/recaptcha)(\/|$)/.test(url || '') || /^https?:\/\/[^/]+\/cdn-cgi\/challenge-platform\//.test(url || '');
+// What a link tells the next site about the page it is on, by the same rules as any browser
+function referrerFor(from, to, policy) {
+  try {
+    const a = new URL(from), b = new URL(to);
+    if (!/^https?:$/.test(a.protocol)) return '';
+    const same = a.origin === b.origin, weaker = a.protocol === 'https:' && b.protocol !== 'https:';
+    const full = a.origin + a.pathname + a.search, origin = a.origin + '/';
+    switch (policy) {
+      case 'no-referrer': case 'never': return '';
+      case 'same-origin': return same ? full : '';
+      case 'origin': return origin;
+      case 'strict-origin': return weaker ? '' : origin;
+      case 'origin-when-cross-origin': return same ? full : origin;
+      case 'no-referrer-when-downgrade': return weaker ? '' : full;
+      case 'unsafe-url': case 'always': return full;
+      default: return same ? full : weaker ? '' : origin;
+    }
+  } catch { return ''; }
+}
 const forApps = /^(?!(?:https?|file|javascript|data|blob|about|chrome|devtools|view-source|filesystem|wss?|ftp|steam|steamlink):)[a-z][a-z0-9+.-]+:/i;
 const hostname = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 
@@ -105,13 +124,18 @@ class Tab {
   }
 
   // Pages may only open tabs for something the user just did.
-  async openWindow(session, url) {
+  async openWindow(session, payload) {
+    const [url, asked] = String(payload).split('\n');
     if (forApps.test(url)) { await this.openApp(session, url); return; }
     if (!/^https?:/.test(url)) return;
-    const { result } = await session.call('Runtime.evaluate', { expression: 'navigator.userActivation.hasBeenActive && navigator.userActivation.isActive', contextId: [...session.contexts.keys()][0] });
-    if (!result?.value) return;
-    if (this.blocking && isAdvertisingPopup(url, this.url)) { this.count(); return; }
-    tell({ t: 'open', id: this.id, url });
+    const { result } = await session.call('Runtime.evaluate', { returnByValue: true, expression: `[navigator.userActivation.hasBeenActive, navigator.userActivation.isActive, location.href, document.querySelector('meta[name="referrer" i]')?.content]`, contextId: [...session.contexts.keys()][0] });
+    const [ever, now, from, policy] = result?.value || [];
+    const referrer = referrerFor(from, url, asked || policy || this.policy);
+    const ad = this.blocking && isAdvertisingPopup(url, this.url);
+    if (ad) this.count();
+    // Not opened, but the menu offers it in case the user did want it
+    if (ad || !now) { if (ever) tell({ t: 'popup', id: this.id, url, host: hostname(url), referrer }); return; }
+    tell({ t: 'open', id: this.id, url, referrer });
   }
 
   // Lets go of the page completely while it checks the visitor, and comes back when it is through.
@@ -268,6 +292,9 @@ class Tab {
     const { call } = session;
     const main = !session.sessionId && frameId === session.mainFrame;
     if (responseStatusCode !== undefined || responseErrorReason) {
+      if (main && responseHeaders && !(responseStatusCode >= 300 && responseStatusCode < 400)) {
+        this.policy = responseHeaders.find(({ name }) => name.toLowerCase() === 'referrer-policy')?.value.split(',').pop().trim().toLowerCase();
+      }
       // Cloudflare marks the pages that check visitors with this header
       if (main && responseHeaders?.some(({ name, value }) => name.toLowerCase() === 'cf-mitigated' && value === 'challenge')) {
         await call('Fetch.continueRequest', { requestId });
@@ -344,7 +371,7 @@ class Tab {
         if (settings.cursor) void reply(`sb.cursor(${JSON.stringify(settings.cursor)})`);
         if (this.blocking) void reply('sb.ads(true)'); break;
       case 'edit': tell({ t: 'edit', id: this.id }); break;
-      case 'tab': if (/^https?:/.test(message.url)) tell({ t: 'open', id: this.id, url: message.url }); break;
+      case 'tab': if (/^https?:/.test(message.url)) tell({ t: 'open', id: this.id, url: message.url, referrer: referrerFor(message.from, message.url, message.policy || this.policy) }); break;
       case 'size':
         if (!main) break;
         this.size = { width: message.width, height: message.height };
@@ -353,7 +380,7 @@ class Tab {
       // Where the system cursor is. Movement without the stick is a real mouse or a finger.
       case 'at': if (main && pointer.system) { this.pointer = { x: message.x, y: message.y }; pointer.seen(); } break;
       case 'touch': if (this.inUse) this.release(); break;
-      case 'menu': if (activeTab === this.id) tell({ t: 'menu', id: this.id, menu: message.menu }); break;
+      case 'menu': if (activeTab === this.id) tell({ t: 'menu', id: this.id, menu: { ...message.menu, referrer: referrerFor(message.menu.from, message.menu.link, message.menu.policy || this.policy) } }); break;
       case 'scroll': if (main) void this.scroll(message.d); break;
       case 'fullscreen': if (main) tell({ t: 'fullscreen', id: this.id, on: !!message.on }); break;
       case 'app': void this.openApp(session, String(message.url)).catch(() => {}); break;
@@ -614,6 +641,11 @@ const commands = {
   release: ({ id }) => { const tab = tabs.get(id); if (tab?.inUse) tab.release(); },
   // The backend's answer about the virtual mouse
   'mouse-ready': ({ ok, reason }) => pointer.setAvailable(!!ok && mouseOpen, reason),
+  // A link that opened a tab: like following it, so the site learns where the visitor comes from
+  visit: ({ id, url, referrer }) => {
+    const tab = tabs.get(id);
+    if (tab && /^https?:/.test(url)) tab.connection.send('Page.navigate', { url, referrer }).catch((error) => log('visit', error.message));
+  },
   edit: ({ id, command }) => tabs.get(id)?.edit(command),
   save: ({ id, url }) => tabs.get(id)?.saveFile(url),
   settings: async ({ settings: next }) => {
