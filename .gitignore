@@ -1,0 +1,6 @@
+/node_modules
+/dist
+*.zip
+*.old
+__pycache__
+*.map
