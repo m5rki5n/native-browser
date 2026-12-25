@@ -1,6 +1,6 @@
 import { DialogButton, Focusable, Menu, MenuItem, TextField, gamepadContextMenuClasses, showContextMenu, showModal } from 'decky-frontend-lib'
 import { ReactNode, VFC, useEffect, useRef, useState } from 'react'
-import { FaDownload, FaFolderOpen, FaPlus } from 'react-icons/fa'
+import { FaDownload, FaFolderOpen, FaKey, FaPlus, FaShoppingBag, FaTerminal, FaThLarge } from 'react-icons/fa'
 import BrowserTabHandler from '../classes/BrowserTabHandler'
 import { TabManager } from '../classes/TabManager'
 import { favoritesManager } from '../classes/FavoritesManager'
@@ -10,6 +10,8 @@ import { shortcuts } from '../classes/Shortcuts'
 import { note } from '../lib/diagnostics'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
+import { AppsPage } from './AppsPage'
+import { openAppStore, openPasswords } from './Passwords'
 import { DownloadRow } from './DownloadRow'
 import { FilesPage } from './FilesPage'
 import { ShortcutModal } from './ShortcutModal'
@@ -104,20 +106,23 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
                 .nb-file > .nb-detail { flex: none; }
                 .nb-date { width: 90px; text-align: right; }
             `}</style>
+    const leave = () => {
+        // Opened from a page: go back to it
+        if (tabManager.tabHandlers.some(({ id }) => id === tabHandler.openerId)) {
+            void tabManager.closeTab(tabHandler.id).then(() => { if (tabManager.getActiveTabHandler()?.isHome) selectFiles() })
+            return
+        }
+        tabHandler.filesFolder = undefined
+        tabHandler.tool = undefined
+        tabHandler.onSetTitle('Home')
+        redraw()
+        selectFiles()
+    }
+    if (tabHandler.tool === 'apps') return <>{look}<AppsPage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.filesFolder !== undefined) return <>
         {look}
         <FilesPage tabManager={tabManager} tabHandler={tabHandler} footer={footer} start={tabHandler.filesFolder} key={`files ${tabHandler.filesVisit}`}
-            onFolder={folder => { tabHandler.filesFolder = folder }} onLeave={() => {
-                // Opened from a page: go back to it
-                if (tabManager.tabHandlers.some(({ id }) => id === tabHandler.openerId)) {
-                    void tabManager.closeTab(tabHandler.id).then(() => { if (tabManager.getActiveTabHandler()?.isHome) selectFiles() })
-                    return
-                }
-                tabHandler.filesFolder = undefined
-                tabHandler.onSetTitle('Home')
-                redraw()
-                selectFiles()
-            }} />
+            onFolder={folder => { tabHandler.filesFolder = folder }} onLeave={leave} />
     </>
 
     return (
@@ -162,10 +167,14 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
                         ]} />)}
                 </Focusable>
             </Section>}
-            <Section title='Files'>
+            <Section title='Files and Apps'>
                 <Focusable className='nb-grid nb-downloads'>
                     <Card title='Downloads' icon={<FaDownload />} onClick={() => tabManager.showFiles('')} />
                     <Card title='All Files' icon={<FaFolderOpen />} onClick={() => tabManager.showFiles('~')} />
+                    <Card title='Apps' icon={<FaThLarge />} onClick={() => tabManager.showApps()} />
+                    <Card title='App Store' icon={<FaShoppingBag />} onClick={() => void openAppStore()} />
+                    <Card title='Passwords' icon={<FaKey />} onClick={() => void openPasswords()} />
+                    <Card title='Terminal' icon={<FaTerminal />} onClick={() => void tabManager.openTool('terminal')} />
                 </Focusable>
             </Section>
             {active.length > 0 && <Section title='Downloading'>

@@ -8,12 +8,14 @@ import { status } from '../pluginState'
 
 export interface AppChoice { id: string, name: string }
 export interface AppChoices { kind: string, apps: AppChoice[], others: AppChoice[] }
+/** One of the installed apps, for the launcher */
+export interface InstalledApp extends AppChoice { comment: string, path: string }
 interface Job { job: string, name: string, exe: string, folder: string }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const overview = (shortcut: number) => (window as any).appStore?.GetAppOverviewByAppID(shortcut)
 
-async function call<Result>(action: 'choices' | 'prepare' | 'forward', args: { [name: string]: unknown }) {
+async function call<Result>(action: 'choices' | 'prepare' | 'forward' | 'all' | 'icon' | 'launch', args: { [name: string]: unknown }) {
     const response = await backendService.serverApi!.callPluginMethod<any, { result?: Result, error?: string }>('apps', { action, arguments: args })
     if (!response.success) throw new Error('The plugin did not answer')
     if (response.result?.error) throw new Error(response.result.error)
@@ -31,14 +33,34 @@ class ExternalApps {
 
     choices(target: string, file = false) { return call<AppChoices>('choices', { target, is_file: file }) }
 
-    async open(app: AppChoice, target: string, file = false) {
+    all() { return call<InstalledApp[]>('all', {}) }
+
+    private icons = new Map<string, Promise<string | null>>()
+    icon(id: string) {
+        if (!this.icons.has(id)) this.icons.set(id, call<string | null>('icon', { app_id: id }).catch(() => null))
+        return this.icons.get(id)!
+    }
+
+    /** What Steam needs to keep the app in its library */
+    launch(id: string) { return call<any>('launch', { app_id: id }) }
+
+    isRunning(id: string) { return this.running.has(id) }
+
+    close(id: string) {
+        const open = this.running.get(id)
+        const steam = SteamClient.Apps as any
+        if (open) steam.TerminateApp?.(open.gameId, false)
+    }
+
+    /** With a link or file for the app, or just the app */
+    async open(app: AppChoice, target = '', file = false) {
         if (this.opening) return
         this.opening = true
         try {
             const job = await call<Job>('prepare', { app_id: app.id, target, is_file: file })
             const open = this.running.get(app.id)
             if (open) {
-                await call('forward', { job: job.job, running: open.job })
+                if (target) await call('forward', { job: job.job, running: open.job })
                 const steam = SteamClient.Apps as any
                 steam.RaiseWindowForGame?.(open.gameId)
                 return

@@ -24,6 +24,9 @@ VIEWABLE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", "
 AS_TEXT = {".log", ".md", ".ini", ".cfg", ".conf", ".csv", ".txt", ".xml", ".json"}
 
 
+EDITS = {".txt", ".md", ".log", ".ini", ".cfg", ".conf", ".config", ".json", ".json5", ".jsonc", ".xml", ".yml", ".yaml", ".toml", ".csv", ".tsv", ".sh", ".bash", ".py", ".lua", ".js", ".ts",
+         ".css", ".html", ".htm", ".vdf", ".acf", ".reg", ".bat", ".cmd", ".ps1", ".desktop", ".service", ".properties", ".lst", ".list", ".srt", ".gd", ".cs", ".c", ".cpp", ".h",
+         ".java", ".rs", ".env", ".tex", ".sql", ".ahk", ".rpy", ".settings", ".prefs", ".opt", ".layout", ".gitignore"}
 RUNS = {".exe", ".sh", ".appimage", ".desktop", ".x86_64", ".x86", ".aarch64", ".arm64", ".run"}
 
 
@@ -117,9 +120,9 @@ class Files:
                 try:
                     info = item.stat()
                     entries.append({"name": item.name, "folder": item.is_dir(), "size": info.st_size, "changed": int(info.st_mtime),
-                                    "opens": Path(item.name).suffix.lower() in VIEWABLE, "archive": item.name.lower().endswith(ARCHIVES), "runs": self.runs(Path(item.path))})
+                                    "opens": Path(item.name).suffix.lower() in VIEWABLE, "archive": item.name.lower().endswith(ARCHIVES), "runs": self.runs(Path(item.path)), "edits": info.st_size <= 4 << 20 and (Path(item.name).suffix.lower() or item.name.lower() if item.name.startswith(".") else Path(item.name).suffix.lower()) in EDITS})
                 except OSError:
-                    entries.append({"name": item.name, "folder": False, "size": 0, "changed": 0, "opens": False, "archive": False, "runs": False})
+                    entries.append({"name": item.name, "folder": False, "size": 0, "changed": 0, "opens": False, "archive": False, "runs": False, "edits": False})
         top = real == self.home or real in self.drives()
         return {"path": str(real), "parent": None if top else str(real.parent), "entries": entries, "free": shutil.disk_usage(real).free,
                 "places": [{"name": "Downloads", "path": str(self.home / "Downloads")}, {"name": "Home", "path": str(self.home)},
@@ -130,6 +133,14 @@ class Files:
         if os.path.lexists(target):
             raise FileError("Something with that name is already there")
         target.mkdir()
+
+    def create_text(self, path, name):
+        target = self.folder(path) / self.name(name)
+        try:
+            target.open("x").close()
+        except FileExistsError as error:
+            raise FileError("Something with that name is already there") from error
+        return str(target)
 
     def rename(self, path, name):
         source = self.changeable(path)

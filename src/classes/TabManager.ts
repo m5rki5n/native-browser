@@ -1,3 +1,4 @@
+import { backendService } from './BackendService'
 import { Logger } from "../lib/log"
 import { homeToken, windowRouter } from "../init"
 import BrowserTabHandler, { OnCancelType } from "./BrowserTabHandler"
@@ -42,16 +43,17 @@ export class TabManager {
         this.defaultSearchEngine = SearchEngine.GOOGLE
     }
 
-    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string, referrer?: string) => {
+    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string, referrer?: string, tool?: BrowserTabHandler['tool']) => {
         // Without a page to fade, everything below has to happen at once
         if (!this.closing && this.fadesOut) await this.leavePage()
         const id = uuidv4()
-        const url = filesFolder !== undefined ? homeToken : (Url && Url !== homeToken) ? Url : (settingsManager.settings.homeUrl || this.fallbackUrl)
+        const url = filesFolder !== undefined || tool ? homeToken : (Url && Url !== homeToken) ? Url : (settingsManager.settings.homeUrl || this.fallbackUrl)
         const browser = this.windowRouter?.CreateBrowserView(this.browserViewName)
         browser.LoadURL(`data:text/plain,${id}`)
         const tabHandler = new BrowserTabHandler(id, browser, this, onCancelType)
         tabHandler.openerId = openerId
         tabHandler.filesFolder = filesFolder
+        tabHandler.tool = tool
         this.tabHandlers.push(tabHandler)
         this.setActiveTabById(id)
         const home = url === homeToken
@@ -65,7 +67,7 @@ export class TabManager {
         })().catch(e => note(`tab setup: ${e}`))
         this.showLabel()
         if (home) {
-            tabHandler.onSetTitle(filesFolder !== undefined ? 'Files' : 'Home')
+            tabHandler.onSetTitle('')
             tabHandler.showPageLayer(false)
         } else {
             await tabHandler.ready
@@ -95,7 +97,7 @@ export class TabManager {
         const count = this.tabHandlers.length
         const tab = this.getActiveTabHandler()
         if (!tab || count < 2 || !status.noTabBar || !this.isShown) return
-        const title = tab.isHome ? tab.filesFolder !== undefined ? 'Files' : 'Home' : /^(data|about):/.test(tab.title) ? tab.page.host || 'New tab' : tab.title
+        const title = tab.isHome ? tab.homeTitle : /^(data|about):/.test(tab.title) ? tab.page.host || 'New tab' : tab.title
         showTabLabel(this.windowRouter?.BrowserWindow, title, `${this.getActiveTabIndex() + 1} of ${count}`)
     }
 
@@ -301,6 +303,28 @@ export class TabManager {
         tab.openerId = this.activeTab
         this.setActiveTabById(tab.id)
         this.showLabel()
+    }
+
+    /** The apps on this device, in a tab of their own */
+    showApps() {
+        const tab = this.tabHandlers.find(tab => tab.isHome && tab.tool === 'apps')
+        if (!tab) return void this.createTab(homeToken, undefined, this.activeTab, undefined, undefined, 'apps')
+        if (tab.id === this.activeTab) return
+        tab.openerId = this.activeTab
+        this.setActiveTabById(tab.id)
+        this.showLabel()
+    }
+
+    /** The text editor or a terminal */
+    async openTool(kind: 'edit' | 'terminal', path = '') {
+        try {
+            const response = await backendService.serverApi!.callPluginMethod<any, { result?: string, error?: string }>('tool', { kind, path })
+            const { result, error } = response.success ? response.result : { result: undefined, error: 'The plugin did not answer' }
+            if (!result) throw new Error(error)
+            const open = this.tabHandlers.find(tab => tab.page.url === result)
+            if (open) this.setActiveTabById(open.id)
+            else void this.createTab(result, undefined, this.activeTab)
+        } catch (e: any) { toaster.show(kind === 'edit' ? 'Could not edit it' : 'Could not open a terminal', e.message) }
     }
 
     private rememberIcon(site: string, icon: string) {

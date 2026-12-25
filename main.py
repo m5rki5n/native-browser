@@ -16,6 +16,7 @@ sys.path.insert(0, decky_plugin.DECKY_PLUGIN_DIR)
 from apps import AppError, Apps  # noqa: E402
 from files import FileError, Files  # noqa: E402
 from mouse import Mouse  # noqa: E402
+from tools import ToolError, Tools  # noqa: E402
 from updates import Updates  # noqa: E402
 from watch import Watch  # noqa: E402
 
@@ -43,6 +44,7 @@ files = Files(getattr(decky_plugin, "DECKY_USER_HOME", None) or Path.home(), cle
 
 apps = Apps(files.home, clean_environment())
 updates = Updates(plugin_directory)
+tools = Tools(files, clean_environment())
 
 
 class Bridge:
@@ -61,14 +63,16 @@ class Bridge:
         self.watch = Watch(runtime_directory / "watch", clean_environment(), self.relieve)
 
     async def start(self):
-        app = aiohttp.web.Application()
+        app = aiohttp.web.Application(client_max_size=1 << 25)
+        tools.routes(app.router)
         app.router.add_get("/bridge", self.connect)
         app.router.add_get("/file/{token}/{name}", self.show_file)
         self.runner = aiohttp.web.AppRunner(app, access_log=None)
         await self.runner.setup()
         site = aiohttp.web.TCPSite(self.runner, "127.0.0.1", 0)
         await site.start()
-        self.port = self.runner.addresses[0][1]
+        self.port = tools.port = self.runner.addresses[0][1]
+        self.tasks.append(asyncio.create_task(tools.tidy()))
         self.ready.set()
         self.tasks.append(asyncio.create_task(self.run_helper()))
         self.tasks.append(asyncio.create_task(self.watch.run()))
@@ -79,6 +83,7 @@ class Bridge:
         await asyncio.gather(*self.tasks, return_exceptions=True)
         await self.end_helper()
         self.watch.end()
+        tools.end()
         self.mouse.close()
         await self.runner.cleanup()
 
@@ -244,7 +249,7 @@ class Plugin:
         logger.info("interface: %s", str(text)[:1000])
 
     async def files(self, action: str, arguments: dict):
-        actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch"}
+        actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch", "create_text"}
         if action not in actions:
             return {"error": "Unknown action"}
         try:
@@ -265,12 +270,22 @@ class Plugin:
             if action == "forward":
                 await apps.forward(**arguments)
                 return {"result": True}
-            if action not in {"choices", "prepare"}:
+            if action not in {"choices", "prepare", "all", "icon", "launch"}:
                 return {"error": "Unknown action"}
             if arguments.get("is_file"):
                 arguments = {**arguments, "target": str(files.existing(arguments["target"]))}
             return {"result": await asyncio.get_running_loop().run_in_executor(None, lambda: getattr(apps, action)(**arguments))}
         except (AppError, FileError) as error:
+            return {"error": str(error)}
+        except OSError as error:
+            return {"error": error.strerror or str(error)}
+
+    async def tool(self, kind: str, path: str = ""):
+        try:
+            if kind == "terminal":
+                return {"result": tools.terminal(path)}
+            return {"result": await asyncio.get_running_loop().run_in_executor(None, tools.edit, path)}
+        except (ToolError, FileError) as error:
             return {"error": str(error)}
         except OSError as error:
             return {"error": error.strerror or str(error)}

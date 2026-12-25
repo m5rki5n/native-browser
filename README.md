@@ -33,6 +33,8 @@ This is an unofficial, modified version (a fork) of Web Browser, changed since D
 Opening links in desktop apps follows the method of [Desktop Apps](https://github.com/allmazz/decky-desktop-apps) by
 Kirill Nikiforov (GPL-3.0).
 
+The terminal uses [xterm.js](https://github.com/xtermjs/xterm.js) (MIT, see `pages/LICENSE-xterm`).
+
 Ad blocking uses uBlock Origin's filter lists, see `host/filter-lists/NOTICE.md`. This is not the uBlock Origin
 extension, and none of these projects made or endorse this plugin.
 

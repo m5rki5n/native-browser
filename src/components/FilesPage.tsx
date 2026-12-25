@@ -2,7 +2,7 @@ import { ConfirmModal, DialogButton, Focusable, Menu, MenuItem, TextField, gamep
 import { VFC, useCallback, useEffect, useRef, useState } from 'react'
 import { FaCheckSquare, FaFile, FaFileArchive, FaFileAlt, FaFileImage, FaFilePdf, FaFileVideo, FaFolder, FaHdd, FaMusic, FaRegSquare, FaThumbtack } from 'react-icons/fa'
 import BrowserTabHandler from '../classes/BrowserTabHandler'
-import { TabManager } from '../classes/TabManager'
+import { TabManager, tabManager } from '../classes/TabManager'
 import { FileEntry, FileListing, files, unpacking } from '../classes/Files'
 import { host } from '../classes/Host'
 import { settingsManager } from '../classes/SettingsManager'
@@ -145,6 +145,7 @@ const FileMenu: VFC<FileMenuProps> = ({ folder, entry, open, run, toggleHidden, 
     return (
         <Menu label={entry?.name ?? 'Folder'}>
             {entry && (entry.folder || entry.opens) && <MenuItem onClick={open}>Open</MenuItem>}
+            {entry?.edits && <MenuItem onClick={() => void tabManager.openTool('edit', path!)}>Edit</MenuItem>}
             {entry && !entry.folder && <MenuItem onClick={() => void openInApp(path!, { file: true })}>Open With…</MenuItem>}
             {entry?.archive && <MenuItem onClick={() => void unpacking.start(path!)}>Unpack Here</MenuItem>}
             {entry?.runs && <MenuItem onClick={() => void addToSteam(path!)}>Add to Steam</MenuItem>}
@@ -160,6 +161,8 @@ const FileMenu: VFC<FileMenuProps> = ({ folder, entry, open, run, toggleHidden, 
                 run(each(paths, path => files.call('place', { path, folder, copy })))
             }}>{`Paste ${several(clipboard.paths)} Here`}</MenuItem>}
             <MenuItem onClick={() => showModal(<NameModal title='New Folder' name='' onSave={name => run(files.call('create', { path: folder, name }))} />)}>New Folder</MenuItem>
+            <MenuItem onClick={() => showModal(<NameModal title='New Text File' name='' onSave={name => run(files.call<string>('create_text', { path: folder, name: /\.\w+$/.test(name) ? name : `${name}.txt` }).then(path => tabManager.openTool('edit', path)))} />)}>New Text File</MenuItem>
+            <MenuItem onClick={() => void tabManager.openTool('terminal', folder)}>Open Terminal Here</MenuItem>
             <MenuItem onClick={() => setTimeout(sort, 100)}>Sort By…</MenuItem>
             <MenuItem onClick={toggleHidden}>{hidden ? 'Hide Hidden Files' : 'Show Hidden Files'}</MenuItem>
             {entry && separator}
@@ -226,6 +229,7 @@ export const FilesPage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHand
         if (chosen) return toggle(entry.name)
         const path = `${listing!.path}/${entry.name}`
         if (entry.folder) return load(path)
+        if (entry.edits && !entry.opens && !entry.runs) return void tabManager.openTool('edit', path)
         if (entry.archive || entry.runs) return showMenu(entry)
         if (!entry.opens) return void openInApp(path, { file: true, direct: true })
         try { void tabManager.createTab(await files.call<string>('share', { path }), undefined, tabManager.activeTab) } catch (e: any) { toaster.show('Could not open it', e.message) }

@@ -67,6 +67,6 @@ const AddToSteamModal: VFC<{ launch: Launch, closeModal?: () => void }> = ({ lau
     )
 }
 
-export async function addToSteam(path: string) {
-    try { showModal(<AddToSteamModal launch={await files.call<Launch>('launch', { path })} />) } catch (e: any) { toaster.show('Could not add it', e.message) }
+export async function addToSteam(program: string | Promise<Launch>) {
+    try { showModal(<AddToSteamModal launch={await (typeof program === 'string' ? files.call<Launch>('launch', { path: program }) : program)} />) } catch (e: any) { toaster.show('Could not add it', e.message) }
 }

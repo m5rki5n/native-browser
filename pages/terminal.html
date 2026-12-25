@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Terminal</title><link rel="stylesheet" href="xterm.css"><style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: #000; color: #dcdedf; font: 15px "Motiva Sans", system-ui, sans-serif; }
+#screen { flex: 1; min-height: 0; padding: 10px 4px 4px 14px; overflow: hidden; }
+#keys { display: flex; gap: 6px; padding: 8px 12px; background: #171d25; flex-wrap: wrap; }
+button { height: 38px; min-width: 44px; padding: 0 14px; border: 0; border-radius: 3px; background: #2f3742; color: inherit; font: inherit; }
+button:hover { background: #dcdedf; color: #0e141b; }
+button.on { background: #1a9fff; color: #fff; }
+.gap { margin-left: auto; }
+</style></head><body>
+<div id="screen"></div>
+<div id="keys"><button data-key="&#27;">Esc</button><button data-key="&#9;">Tab</button><button id="ctrl">Ctrl</button><button data-key="&#3;">Ctrl+C</button><button data-key="&#4;">Ctrl+D</button><button data-arrow="D">←</button><button data-arrow="A">↑</button><button data-arrow="B">↓</button><button data-arrow="C">→</button><button data-key="|">|</button><button data-key="/">/</button><button data-key="~">~</button><button data-key="-">-</button><button class="gap" id="copy">Copy</button><button id="paste">Paste</button><button id="smaller">A−</button><button id="larger">A+</button></div>
+<script src="xterm.js"></script><script src="addon-fit.js"></script>
+<script nonce="NONCE">
+const $ = (id) => document.getElementById(id);
+let size = 16; try { size = Number(localStorage.getItem('terminal-size')) || 16; } catch {}
+const terminal = new Terminal({ fontSize: size, fontFamily: 'ui-monospace, "Noto Sans Mono", "DejaVu Sans Mono", monospace', scrollback: 5000, cursorBlink: true, theme: { background: '#000000', foreground: '#dcdedf', selectionBackground: '#1a9fff66' } });
+const fit = new FitAddon.FitAddon(); terminal.loadAddon(fit); terminal.open($('screen')); fit.fit();
+let socket, over = false, control = false;
+const bytes = new TextEncoder();
+const send = (words) => { if (socket?.readyState === 1) socket.send(bytes.encode(words)); };
+const measure = () => { fit.fit(); if (socket?.readyState === 1) socket.send(JSON.stringify({ rows: terminal.rows, columns: terminal.cols })); };
+function connect() {
+  socket = new WebSocket(location.href.replace(/^http/, 'ws') + 'socket'); socket.binaryType = 'arraybuffer';
+  socket.onopen = () => { terminal.reset(); measure(); };
+  socket.onmessage = ({ data }) => {
+    if (typeof data !== 'string') { terminal.write(new Uint8Array(data)); return; }
+    over = true; terminal.write('\r\n\x1b[90mThe shell has ended. Close this tab with X.\x1b[0m\r\n');
+  };
+  socket.onclose = () => { if (!over) { terminal.write('\r\n\x1b[90mNo connection. Trying again…\x1b[0m\r\n'); setTimeout(connect, 2000); } };
+}
+terminal.onData((words) => {
+  // The Ctrl button works for one letter
+  if (control && words.length === 1) { control = false; $('ctrl').classList.remove('on'); words = String.fromCharCode(words.toUpperCase().charCodeAt(0) & 31); }
+  send(words);
+});
+for (const button of document.querySelectorAll('[data-key]')) button.onclick = () => send(button.dataset.key);
+for (const button of document.querySelectorAll('[data-arrow]')) button.onclick = () => send(`\x1b${terminal.modes.applicationCursorKeysMode ? 'O' : '['}${button.dataset.arrow}`);
+$('ctrl').onclick = () => { control = !control; $('ctrl').classList.toggle('on', control); };
+$('copy').onclick = () => { const words = terminal.getSelection(); if (words) navigator.clipboard.writeText(words).catch(() => {}); };
+$('paste').onclick = () => navigator.clipboard.readText().then((words) => terminal.paste(words), () => {});
+const grow = (by) => { size = Math.min(36, Math.max(10, size + by)); terminal.options.fontSize = size; try { localStorage.setItem('terminal-size', size); } catch {} measure(); };
+$('smaller').onclick = () => grow(-2); $('larger').onclick = () => grow(2);
+// Steam opens its keyboard when a text box gains focus. This one may have it already.
+$('screen').addEventListener('pointerup', () => { if (terminal.hasSelection()) return; terminal.textarea.blur(); terminal.focus(); });
+// A button must not take the focus, or Steam's keyboard closes
+for (const button of document.querySelectorAll('button')) for (const type of ['pointerdown', 'mousedown']) button.addEventListener(type, (event) => event.preventDefault());
+new ResizeObserver(measure).observe($('screen'));
+connect();
+</script></body></html>

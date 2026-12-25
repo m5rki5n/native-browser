@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Text Editor</title><style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: #0e141b; color: #dcdedf; font: 15px "Motiva Sans", system-ui, sans-serif; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: #171d25; flex-wrap: wrap; }
+.bar b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
+.bar span { opacity: .65; margin-right: auto; }
+button { height: 40px; padding: 0 16px; border: 0; border-radius: 3px; background: #2f3742; color: inherit; font: inherit; }
+button:hover, button:focus { background: #dcdedf; color: #0e141b; outline: none; }
+button.main { background: #1a9fff; color: #fff; }
+button:disabled { opacity: .4; }
+input { height: 40px; width: 220px; padding: 0 12px; border: 0; border-radius: 3px; background: #0e141b; color: inherit; font: inherit; }
+#message { background: #5c4413; } #message.bad { background: #6b2424; } #message[hidden], #find[hidden] { display: none; }
+textarea { flex: 1; min-height: 0; width: 100%; padding: 14px 18px 40vh; border: 0; resize: none; outline: none; background: transparent; color: #dfe3e6; font: 16px/1.5 ui-monospace, "Noto Sans Mono", monospace; tab-size: 4; white-space: pre; overflow: auto; }
+textarea.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style></head><body>
+<div class="bar"><b id="name"></b><span id="state">Opening…</span>
+<button id="undo">Undo</button><button id="redo">Redo</button><button id="search">Find</button><button id="wrap">Wrap Lines</button><button id="smaller">A−</button><button id="larger">A+</button><button id="save" class="main" disabled>Save</button></div>
+<div class="bar" id="find" hidden><input id="what" placeholder="Find"><button id="next">Next</button><input id="with" placeholder="Replace with"><button id="replace">Replace</button><button id="all">Replace All</button><button id="hide">Close</button></div>
+<div class="bar" id="message" hidden><span id="words"></span><button id="yes"></button><button id="no"></button></div>
+<textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Text" disabled></textarea>
+<script nonce="NONCE">
+const $ = (id) => document.getElementById(id), text = $('text');
+let saved = '', details = '';
+const dirty = () => text.value !== saved;
+let timer, keep;
+// Leaving by accident must not lose anything
+const draft = () => { clearTimeout(keep); keep = setTimeout(() => fetch('draft', { method: 'POST', body: dirty() ? text.value : '' }).catch(() => {}), 1000); };
+const state = (words) => { $('state').textContent = words ?? (dirty() ? 'Not saved' : details); $('save').disabled = !dirty(); document.title = (dirty() ? '• ' : '') + $('name').textContent; };
+function ask(words, yes, no, bad) {
+  $('words').textContent = words; $('message').className = 'bar' + (bad ? ' bad' : ''); $('message').hidden = false;
+  for (const [id, choice] of [['yes', yes], ['no', no]]) { $(id).hidden = !choice; if (choice) { $(id).textContent = choice[0]; $(id).onclick = () => { $('message').hidden = true; choice[1]?.(); }; } }
+}
+async function save(force) {
+  const now = text.value;
+  state('Saving…');
+  let answer;
+  try { answer = await (await fetch('text', { method: 'POST', body: JSON.stringify({ text: now, force }) })).json(); } catch { answer = { error: 'The plugin did not answer' }; }
+  if (answer.saved) { saved = now; state(answer.note || undefined); if (!answer.note && !dirty()) { $('state').textContent = 'Saved'; clearTimeout(timer); timer = setTimeout(state, 2000); } }
+  else if (answer.conflict) { state(); ask(answer.conflict + '. Save your version anyway?', ['Save Mine', () => save(true)], ['Load the Other', open]); }
+  else { state(); ask('Could not save: ' + answer.error, null, ['OK'], true); }
+}
+async function open() {
+  let file;
+  try { const answer = await fetch('text'); file = answer.ok ? await answer.json() : { error: await answer.text() }; } catch { file = { error: 'The plugin did not answer' }; }
+  if (file.error) { $('state').textContent = ''; ask(file.error, null, null, true); return; }
+  $('name').textContent = file.name; saved = text.value = file.text; text.disabled = false; text.readOnly = !file.writable;
+  details = [file.writable ? '' : 'Read-only', file.encoding === 'utf-8' ? '' : file.encoding.toUpperCase(), file.windows ? 'Windows line ends' : ''].filter(Boolean).join(' · ');
+  state(); text.setSelectionRange(0, 0);
+  if (file.draft && file.draft !== file.text) ask('You left this file without saving. Get your changes back?', ['Restore', () => { text.value = file.draft; state(); }], ['No Thanks', () => fetch('draft', { method: 'POST', body: '' })]);
+}
+const put = (words) => { text.focus(); if (!document.execCommand('insertText', false, words)) text.setRangeText(words, text.selectionStart, text.selectionEnd, 'end'); state(); };
+function next() {
+  const what = $('what').value.toLowerCase(); if (!what) return false;
+  const all = text.value.toLowerCase(); let at = all.indexOf(what, text.selectionEnd); if (at < 0) at = all.indexOf(what);
+  if (at < 0) { state('Not found'); return false; }
+  // Selecting alone does not scroll there
+  text.focus(); text.setSelectionRange(at, at + what.length);
+  const line = text.value.slice(0, at).split('\n').length - 1; text.scrollTop = Math.max(0, line * parseFloat(getComputedStyle(text).lineHeight) - text.clientHeight / 3);
+  return true;
+}
+text.addEventListener('input', () => { state(); draft(); });
+addEventListener('keydown', (event) => {
+  if (!event.ctrlKey) { if (event.key === 'Tab' && event.target === text) { event.preventDefault(); put('\t'); } return; }
+  if (event.key === 's') { event.preventDefault(); if (dirty()) save(); } else if (event.key === 'f') { event.preventDefault(); $('find').hidden = false; $('what').focus(); }
+});
+$('save').onclick = () => save();
+$('undo').onclick = () => { text.focus(); document.execCommand('undo'); state(); };
+$('redo').onclick = () => { text.focus(); document.execCommand('redo'); state(); };
+$('search').onclick = () => { $('find').hidden = !$('find').hidden; }; $('hide').onclick = () => { $('find').hidden = true; };
+$('next').onclick = next; $('what').onkeydown = (event) => { if (event.key === 'Enter') next(); };
+$('replace').onclick = () => { if (text.value.slice(text.selectionStart, text.selectionEnd).toLowerCase() === $('what').value.toLowerCase() && $('what').value) put($('with').value); if (!next()) state('No more found'); };
+$('all').onclick = () => {
+  const what = $('what').value; if (!what) return;
+  let count = 0; const words = text.value.replace(new RegExp(what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => { count++; return $('with').value; });
+  if (count) { text.select(); put(words); } state(`${count} replaced`);
+};
+const look = JSON.parse(localStorage.getItem('look') || '{"size":16,"wrap":false}');
+const wear = () => { text.style.fontSize = look.size + 'px'; text.classList.toggle('wrap', look.wrap); localStorage.setItem('look', JSON.stringify(look)); };
+$('wrap').onclick = () => { look.wrap = !look.wrap; wear(); }; $('smaller').onclick = () => { look.size = Math.max(10, look.size - 2); wear(); }; $('larger').onclick = () => { look.size = Math.min(40, look.size + 2); wear(); };
+addEventListener('pagehide', () => { if (!text.disabled && text.value.length < 20000) navigator.sendBeacon('draft', dirty() ? text.value : ''); });
+// A button must not take the focus, or Steam's keyboard closes
+for (const button of document.querySelectorAll('button')) for (const type of ['pointerdown', 'mousedown']) button.addEventListener(type, (event) => event.preventDefault());
+wear(); open();
+</script></body></html>

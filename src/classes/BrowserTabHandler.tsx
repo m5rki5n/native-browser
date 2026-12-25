@@ -40,6 +40,8 @@ export default class BrowserTabHandler {
     onHomeChange?: () => void
     /** The folder shown in place of the home page, '' for Downloads */
     filesFolder?: string
+    /** Another built-in page shown in place of the home page */
+    tool?: 'apps'
     /** Goes up when the files should start over at another folder */
     filesVisit = 0
     loading = false
@@ -85,7 +87,7 @@ export default class BrowserTabHandler {
             configurable: true,
             get: () => {
                 const address = addressOf.call(browser) ?? ''
-                return this.isHome || /^(data|about):/.test(address) ? '' : address
+                return this.isHome || /^(data|about):|^http:\/\/127\.0\.0\.1:\d+\/tool\//.test(address) ? '' : address
             },
         })
         // @ts-ignore
@@ -213,8 +215,10 @@ export default class BrowserTabHandler {
     }
 
     //make sure this is an arrow function so 'this' keeps its reference as this class instance
+    get homeTitle() { return this.tool ? 'Apps' : this.filesFolder !== undefined ? 'Files' : 'Home' }
+
     onSetTitle = (title: string) => {
-        if (this.isHome) title = 'Home'
+        if (this.isHome) title = this.homeTitle
         if (title !== this.title) {
             this.title = title
             if (title.length > 30) title = title.slice(0, 30)
@@ -286,6 +290,7 @@ export default class BrowserTabHandler {
     showHome() {
         this.isHome = true
         this.filesFolder = undefined
+        this.tool = undefined
         this.onFilesChange?.()
         this.showPageLayer(false)
         this.browser.LoadURL('about:blank')

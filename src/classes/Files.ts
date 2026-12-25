@@ -12,6 +12,8 @@ export interface FileEntry {
     archive: boolean
     /** Looks like a program */
     runs: boolean
+    /** Text the editor can open */
+    edits: boolean
 }
 
 export interface FileListing {
@@ -22,7 +24,7 @@ export interface FileListing {
     places: { name: string, path: string }[]
 }
 
-type Action = 'list' | 'create' | 'rename' | 'place' | 'remove' | 'extract' | 'share' | 'progress' | 'cancel' | 'launch'
+type Action = 'list' | 'create' | 'rename' | 'place' | 'remove' | 'extract' | 'share' | 'progress' | 'cancel' | 'launch' | 'create_text'
 
 export const files = {
     async call<Result = void>(action: Action, args: { [name: string]: unknown }) {
