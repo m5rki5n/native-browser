@@ -4,6 +4,7 @@ import datetime
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -150,25 +151,64 @@ class Files:
             info.unlink(missing_ok=True)
             raise
 
+    def run(self, command, unavailable=None):
+        done = subprocess.run(command, capture_output=True, env={**self.environment, "LC_ALL": "C.UTF-8"}, timeout=3600)
+        if done.returncode == unavailable:
+            return False
+        if done.returncode:
+            raise FileError(done.stderr.decode(errors="replace").strip()[-200:] or "The archive is damaged")
+        return True
+
+    @staticmethod
+    def parts(source):
+        """All files of an archive that was split, first one first."""
+        name = source.name
+        siblings = {item.name.lower(): item for item in source.parent.iterdir() if item.is_file()}
+        if match := re.fullmatch(r"(.+\.part)(\d+)(\.rar)", name, re.I):
+            found = {}
+            for other, item in siblings.items():
+                if (part := re.fullmatch(re.escape(match[1].lower()) + r"(\d+)\.rar", other)):
+                    found[int(part[1])] = item
+            for number in range(1, max(found) + 1):
+                if number not in found:
+                    raise FileError(f"Part {number} of this archive is missing")
+            return [found[number] for number in sorted(found) if number]
+        parts = [source]
+        if name.lower().endswith(".rar"):
+            for number in range(1000):
+                item = siblings.get(f"{name[:-4].lower()}.{chr(ord('r') + number // 100)}{number % 100:02}") if number < 900 else None
+                if not item:
+                    break
+                parts.append(item)
+        return parts
+
+    def unpack(self, source, target):
+        python = shutil.which("python3", path="/usr/bin:/bin:/usr/local/bin")
+        if not python:
+            return False
+        script = Path(__file__).resolve().parent / "unpack.py"
+        return self.run([python, "-I", str(script), str(target), *map(str, self.parts(source))], unavailable=3)
+
     def extract(self, path):
         source = self.existing(path)
         suffix = next((end for end in ARCHIVES if source.name.lower().endswith(end)), None)
         if not suffix:
             raise FileError("This is not an archive")
-        target = self.free_name(source.parent, source.name[:-len(suffix)] or "Archive")
+        name = re.sub(r"\.part\d+$", "", source.name[:-len(suffix)], flags=re.I)
+        target = self.free_name(source.parent, name or "Archive")
         target.mkdir()
         try:
             if suffix == ".zip":
                 with zipfile.ZipFile(source) as archive:
                     archive.extractall(target)
-            elif tool := shutil.which("bsdtar", path="/usr/bin:/bin:/usr/local/bin"):
-                # Refuses entries that would land outside the folder
-                done = subprocess.run([tool, "-xf", str(source), "-C", str(target)], capture_output=True, env=self.environment, timeout=3600)
-                if done.returncode:
-                    raise FileError(done.stderr.decode(errors="replace").strip()[:200] or "The archive is damaged")
-            elif suffix.startswith((".tar", ".t")) and hasattr(tarfile, "data_filter"):
+            elif suffix.startswith((".tar", ".t")) and suffix != ".tar.zst" and hasattr(tarfile, "data_filter"):
                 with tarfile.open(source) as archive:
                     archive.extractall(target, filter="data")
+            elif self.unpack(source, target):
+                pass
+            elif tool := shutil.which("bsdtar", path="/usr/bin:/bin:/usr/local/bin"):
+                # Refuses entries that would land outside the folder
+                self.run([tool, "-xf", str(source), "-C", str(target)])
             else:
                 raise FileError(f"This system cannot unpack {suffix} files")
         except FileError:
@@ -176,6 +216,8 @@ class Files:
             raise
         except Exception as error:
             shutil.rmtree(target, ignore_errors=True)
+            if "password" in str(error):
+                raise FileError("It has a password, and the browser cannot unpack those") from error
             raise FileError(f"Could not unpack it: {error}") from error
         return target.name
 
