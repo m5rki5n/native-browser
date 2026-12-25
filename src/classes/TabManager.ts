@@ -1,3 +1,5 @@
+import { routePath } from '../init'
+import { Navigation } from 'decky-frontend-lib'
 import { backendService } from './BackendService'
 import { Logger } from "../lib/log"
 import { homeToken, windowRouter } from "../init"
@@ -11,7 +13,7 @@ import { status } from '../pluginState'
 import { toaster } from '../lib/toaster'
 import { note } from '../lib/diagnostics'
 import { killBrowser } from '../lib/utils'
-import { showTabLabel } from '../lib/tabLabel'
+import { hideTabLabel, showTabLabel } from '../lib/tabLabel'
 import { cursorStyles } from '../lib/cursor'
 import { PageInput } from './PageInput'
 import { showLoading } from '../lib/loadingBar'
@@ -96,7 +98,7 @@ export class TabManager {
     showLabel() {
         const count = this.tabHandlers.length
         const tab = this.getActiveTabHandler()
-        if (!tab || count < 2 || !status.noTabBar || !this.isShown) return
+        if (!tab || this.closing || count < 2 || !status.noTabBar || !this.isShown) return
         const title = tab.isHome ? tab.homeTitle : /^(data|about):/.test(tab.title) ? tab.page.host || 'New tab' : tab.title
         showTabLabel(this.windowRouter?.BrowserWindow, title, `${this.getActiveTabIndex() + 1} of ${count}`)
     }
@@ -144,7 +146,7 @@ export class TabManager {
                     this.sendSettings()
                     this.tabHandlers.forEach(({ id, targetId, hasTarget }) => { if (targetId && !hasTarget) void this.attach(id) })
                     this.syncActive()
-                }
+                } else this.tabHandlers.forEach(tab => { tab.hasTarget = false })
                 break
             case 'input':
                 pointer.source = message.status
@@ -222,9 +224,9 @@ export class TabManager {
                 if (tab) this.openFromPage(message.url, tab.id, message.referrer)
                 break
             case 'download':
-                if (message.state === 'done') toaster.show('Download finished', message.name)
-                else if (message.state === 'failed') toaster.show('Download failed', message.name)
-                else if (message.state === 'active' && !message.received) toaster.show('Downloading', message.name)
+                if (message.state === 'done') toaster.show('Download finished', message.name, this.openDownloads)
+                else if (message.state === 'failed') toaster.show('Download failed', message.name, this.openDownloads)
+                else if (message.state === 'active' && !message.received) toaster.show('Downloading', message.name, this.openDownloads)
                 break
         }
     }
@@ -289,6 +291,13 @@ export class TabManager {
     showProgress() {
         const tab = this.isShown ? this.getActiveTabHandler() : undefined
         showLoading(this.windowRouter?.BrowserWindow, !!tab?.loading && !tab.isHome)
+    }
+
+    /** From a notification, which can also come while Steam shows something else */
+    openDownloads = () => {
+        if (this.isShown) return this.showFiles('')
+        Navigation.Navigate(routePath)
+        setTimeout(() => this.showFiles(''), 700)
     }
 
     /** The files in Downloads or elsewhere, in a tab of their own. There is only one of those. */
@@ -381,6 +390,8 @@ export class TabManager {
         if (id === this.activeTab && this.fadesOut) await this.leavePage()
         this.closing = true
         try { this.removeTab(id) } finally { this.closing = false }
+        if (this.tabHandlers.length < 2) hideTabLabel()
+        else this.showLabel()
     }
 
     private removeTab(id: string) {
@@ -395,7 +406,6 @@ export class TabManager {
             this.setActiveTabByIndex(opener >= 0 ? opener : index === 0 ? index + 1 : index - 1)
         }
         this.tabHandlers.splice(index, 1)
-        this.showLabel()
         if (this.onCloseTab) this.onCloseTab()
     }
 

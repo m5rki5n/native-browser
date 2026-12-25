@@ -25,7 +25,7 @@ export interface FileListing {
 }
 
 export interface Program { path: string, name: string, size: number, likely: boolean, game?: string }
-export interface StoredItem { id: string, kind: 'prefix' | 'shaders', path: string, name: string, installed: boolean, changed: number, hint: string[], game: string }
+export interface StoredItem { id: string, kind: 'prefix' | 'shaders', path: string, name: string, installed: boolean, changed: number, hint: string[], game: string, shortcut: boolean, /** What it started, from Steam's logs. * for an app opened from here. */ was: string }
 export interface StorageOverview { items: StoredItem[], loose: { name: string, path: string }[], drives: { name: string, path: string, total: number, free: number }[] }
 export interface FolderSizes { path: string, total: number, parent: string | null, entries: { name: string, path: string, size: number, folder: boolean }[] }
 

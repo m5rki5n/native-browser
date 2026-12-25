@@ -30,6 +30,7 @@ const move = (x, y) => mouse(...[[2, 0, x], [2, 1, y]].filter(([, , value]) => v
 let axes = [0, 0, 0, 0];
 let fromController = false;
 let active = false;
+let away = false;
 let suspended = false;
 let system = false;
 let speed = 1;
@@ -101,7 +102,9 @@ function step() {
 
 const actions = {
   stick: ({ v }) => { if (!controller.live) setAxes(v, false); },
-  active: ({ on }) => { stop(); active = on; controller.setEnabled(on); },
+  active: ({ on }) => { stop(); active = on; controller.setEnabled(on && !away); },
+  // Another app is in front. Reading the sticks would only cost power.
+  away: ({ on }) => { away = on; if (on) stop(); controller.setEnabled(active && !away); },
   suspend: ({ on }) => { suspended = on; if (on) stop(); else setAxes(axes, fromController); },
   system: ({ on }) => { system = on; },
   wheel: ({ on }) => { wheel = on; turned = 0; },

@@ -54,10 +54,14 @@ class Pointer {
         host.send({ t: 'stick', v: [move[0] * 0.75, move[1] * 0.75, 0, 0] })
     }
 
-    suspend(on: boolean) {
-        if (on === this.suspended) return
+    private away = false
+
+    /** "away" means that another app is in front, not just a menu */
+    suspend(on: boolean, away = false) {
+        if (on === this.suspended && away === this.away) return
         this.suspended = on
-        host.send({ t: 'suspend', on })
+        this.away = away
+        host.send({ t: 'suspend', on, away })
         if (on) hideCursor()
     }
 

@@ -16,6 +16,7 @@ import { PageInput } from './classes/PageInput';
 import { externalApps } from './classes/ExternalApps';
 import { updates } from './classes/Updates';
 import { askAboutFreeze } from './components/ProblemSection';
+import { rememberShortcuts } from './components/StoragePage';
 import { toaster } from './lib/toaster';
 import { status } from './pluginState';
 import { initApi, removeApi } from './classes/Api';
@@ -33,6 +34,7 @@ export default definePlugin((serverApi: ServerAPI) => {
     settingsManager.settingsLoad!.then(() => externalApps.cleanUp())
     const stopUpdates = updates.start()
     askAboutFreeze()
+    const nameTimer = setTimeout(rememberShortcuts, 60000)
 
     appendStyles(SP_Window)
     serverApi.routerHook.addRoute(routePath, () => { return <TabbedBrowser tabManager={tabManager} /> })
@@ -57,6 +59,7 @@ export default definePlugin((serverApi: ServerAPI) => {
             unwatchFocusedApp?.()
             host.stop()
             stopUpdates()
+            clearTimeout(nameTimer)
             externalApps.stop()
             serverApi.routerHook.removeRoute(routePath);
             unloaded = true

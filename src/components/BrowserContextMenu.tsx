@@ -1,4 +1,4 @@
-import { openPasswords } from './Passwords'
+import { customizeHome } from './HomeLayout'
 import { warnN } from "../lib/log";
 import { Marquee, Menu, MenuGroup, MenuItem, showModal, GamepadButton, GamepadEvent, ModalRoot, Focusable, MenuGroupProps, ConfirmModal, MenuItemProps, Navigation, sleep, gamepadContextMenuClasses } from "decky-frontend-lib";
 import { VFC } from "react";
@@ -192,14 +192,14 @@ export const BrowserContextMenu: VFC<BrowserContextMenuProps> = ({ menu, tabMana
                 Refresh Page
             </MenuItem>
             <MenuItem onClick={() => tabManager.showFiles()}>
-                Downloads and Files
+                Files
             </MenuItem>
             <MenuItem onClick={() => tabManager.showTool('apps')}>
                 Apps
             </MenuItem>
-            <MenuItem onClick={() => void openPasswords()}>
-                Passwords
-            </MenuItem>
+            {activeTab.isHome && !activeTab.tool && activeTab.filesFolder === undefined && <MenuItem onClick={() => customizeHome(() => activeTab.onFilesChange?.())}>
+                Customize Home Page
+            </MenuItem>}
             {!activeTab.isHome && /^https?:/.test(page.url) && !shortcuts.has(page.url) &&
                 <MenuItem onClick={() => { shortcuts.add({ title: activeTab.title || page.host, url: page.url }); toaster.show('Added to Shortcuts', activeTab.title) }}>
                     Add to Shortcuts

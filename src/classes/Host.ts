@@ -32,6 +32,27 @@ class Host {
     private retry?: ReturnType<typeof setTimeout>
     private listeners = new Set<(message: HostMessage) => void>()
 
+    private awake = false
+    private restTimer?: ReturnType<typeof setTimeout>
+
+    /** The helper takes memory, so it runs only while there is a use for it */
+    wake() {
+        clearTimeout(this.restTimer)
+        this.awake = true
+        this.send({ t: 'wake' })
+        this.send({ t: 'ready' })
+    }
+
+    /** Some minutes after the browser was left, unless pages are still open in it */
+    rest(unused: () => boolean) {
+        clearTimeout(this.restTimer)
+        this.restTimer = setTimeout(() => {
+            if (this.downloads.some(({ state }) => state === 'active') || !unused()) return this.rest(unused)
+            this.awake = false
+            this.send({ t: 'sleep' })
+        }, 5 * 60 * 1000)
+    }
+
     start() {
         this.stopped = false
         void this.connect()
@@ -40,6 +61,7 @@ class Host {
     stop() {
         this.stopped = true
         clearTimeout(this.retry)
+        clearTimeout(this.restTimer)
         this.socket?.close()
         this.listeners.clear()
     }
@@ -75,6 +97,7 @@ class Host {
             socket.onmessage = ({ data }) => {
                 try { this.receive(JSON.parse(data)) } catch (e) { logger.error(e) }
             }
+            socket.onopen = () => { if (this.awake) this.send({ t: 'wake' }) }
             socket.onclose = () => this.reconnect()
         } catch (e) {
             logger.error('Could not connect', e)
@@ -91,6 +114,7 @@ class Host {
 
     private receive(message: HostMessage) {
         if (message.t === 'status') {
+            if (message.status === 'running' && this.awake) this.send({ t: 'ready' })
             this.status = message.status
             this.detail = message.detail
         } else if (message.t === 'download') {

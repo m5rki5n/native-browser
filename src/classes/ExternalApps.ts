@@ -1,5 +1,6 @@
 import { Navigation } from 'decky-frontend-lib'
 import { backendService } from './BackendService'
+import { StorageOverview, storage } from './Files'
 import { settingsManager } from './SettingsManager'
 import { tabManager } from './TabManager'
 import { routePath } from '../init'
@@ -9,13 +10,15 @@ import { status } from '../pluginState'
 export interface AppChoice { id: string, name: string }
 export interface AppChoices { kind: string, apps: AppChoice[], others: AppChoice[] }
 /** One of the installed apps, for the launcher */
-export interface InstalledApp extends AppChoice { comment: string, path: string }
+export interface InstalledApp extends AppChoice { comment: string, path: string, /** Can run without the graphics chip */ electron: number }
 interface Job { job: string, name: string, exe: string, folder: string }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const overview = (shortcut: number) => (window as any).appStore?.GetAppOverviewByAppID(shortcut)
 
-async function call<Result>(action: 'choices' | 'prepare' | 'forward' | 'all' | 'icon' | 'launch', args: { [name: string]: unknown }) {
+const tellRecord = (name: string, running: boolean) => backendService.serverApi!.callPluginMethod('app_state', { name, running }).catch(() => { })
+
+async function call<Result>(action: 'choices' | 'prepare' | 'forward' | 'all' | 'icons' | 'launch', args: { [name: string]: unknown }) {
     const response = await backendService.serverApi!.callPluginMethod<any, { result?: Result, error?: string }>('apps', { action, arguments: args })
     if (!response.success) throw new Error('The plugin did not answer')
     if (response.result?.error) throw new Error(response.result.error)
@@ -33,12 +36,27 @@ class ExternalApps {
 
     choices(target: string, file = false) { return call<AppChoices>('choices', { target, is_file: file }) }
 
-    all() { return call<InstalledApp[]>('all', {}) }
+    async all() { return this.list = await call<InstalledApp[]>('all', {}) }
 
-    private icons = new Map<string, Promise<string | null>>()
-    icon(id: string) {
-        if (!this.icons.has(id)) this.icons.set(id, call<string | null>('icon', { app_id: id }).catch(() => null))
-        return this.icons.get(id)!
+    private list?: InstalledApp[]
+    /** The apps as they were last time, for showing something at once */
+    get lastList() { return this.list }
+
+    icons = new Map<string, string | null>()
+    /** Pictures for these apps, many at a time. "onSome" is called whenever more have come. */
+    async loadIcons(ids: string[], onSome: () => void) {
+        const missing = ids.filter(id => !this.icons.has(id))
+        for (let i = 0; i < missing.length; i += 24) {
+            const some = missing.slice(i, i + 24)
+            const found = await call<{ [id: string]: string | null }>('icons', { app_ids: some }).catch((): { [id: string]: string | null } => ({}))
+            some.forEach(id => this.icons.set(id, found[id] ?? null))
+            onSome()
+        }
+    }
+
+    /** Password managers draw nothing that needs the graphics chip, and Bitwarden froze the whole system with it */
+    usesSoftware({ id, name }: AppChoice) {
+        return settingsManager.settings.softwareApps?.[id] ?? /bitwarden|goldwarden|1password|proton.?pass/i.test(id + name)
     }
 
     /** What Steam needs to keep the app in its library */
@@ -57,7 +75,7 @@ class ExternalApps {
         if (this.opening) return
         this.opening = true
         try {
-            const job = await call<Job>('prepare', { app_id: app.id, target, is_file: file })
+            const job = await call<Job>('prepare', { app_id: app.id, target, is_file: file, software: this.usesSoftware(app) })
             const open = this.running.get(app.id)
             if (open) {
                 if (target) await call('forward', { job: job.job, running: open.job })
@@ -102,6 +120,7 @@ class ExternalApps {
                     stop()
                     this.running.delete(app.id)
                     note(`app closed: ${name}`)
+                    void tellRecord(name, false)
                     void this.remove(shortcut)
                     // Back to the page this came from
                     setTimeout(() => { if (status.running && !tabManager.isShown) Navigation.Navigate(routePath) }, 300)
@@ -111,9 +130,11 @@ class ExternalApps {
             this.watchers.add(stop)
             const timer = setTimeout(() => {
                 stop()
+                void tellRecord(name, false)
                 void this.remove(shortcut)
                 reject(new Error(`${name} did not start`))
             }, 15000)
+            void tellRecord(name, true)
             apps.RunGame(gameId, '', -1, 100)
         })
     }
@@ -129,7 +150,10 @@ class ExternalApps {
             try { SteamClient.Apps.RemoveShortcut(shortcut) } catch (e) { note(`shortcut: ${e}`) }
             await wait(400)
         }
-        if (!overview(shortcut)) this.remember(shortcut, false)
+        if (overview(shortcut)) return
+        this.remember(shortcut, false)
+        // Steam makes an empty shader cache for everything it starts, and would keep it forever
+        await storage<StorageOverview>('overview').then(({ items }) => Promise.all(items.filter(({ id }) => Number(id) === shortcut >>> 0).map(({ path }) => storage('remove', { path })))).catch(() => { })
     }
 
     /** Shortcuts left behind when Steam or the plugin stopped while an app was open */

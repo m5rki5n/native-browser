@@ -8,7 +8,14 @@ version=v4.0.0
 user=nbtest
 id "$user" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user"
 place="$(mktemp -d /tmp/decky.XXXXXX)"
-trap '[[ -z "${decky:-}" ]] || kill "$decky" 2>/dev/null || true' EXIT
+pretended=""
+trap '[[ -z "${decky:-}" ]] || kill "$decky" 2>/dev/null || true; [[ -z "$pretended" ]] || rm -f /usr/local/bin/flatpak' EXIT
+# Enough of Flatpak for the store, where there is none
+if ! command -v flatpak >/dev/null; then
+  pretended=yes
+  printf '#!/bin/sh\ncase "$1" in install) echo "Installing 1/1… 50%%"; sleep 1;; esac\n' > /usr/local/bin/flatpak
+  chmod 755 /usr/local/bin/flatpak
+fi
 mkdir -p "$place"/homebrew/{plugins,services} "$place/log"
 curl -fsSL -o "$place/homebrew/services/PluginLoader" "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$version/PluginLoader"
 chmod +x "$place/homebrew/services/PluginLoader"

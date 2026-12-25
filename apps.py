@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 import shutil
+import time
 
 # Runs the command stored under a random name. Steam only ever gets that name, never the link itself.
 LAUNCHER = """#!/bin/bash
@@ -16,6 +17,13 @@ LAUNCHER = """#!/bin/bash
 [[ "$1" =~ ^[0-9a-f]{32}$ ]] || exit 1
 job="$(dirname "$(readlink -f "$0")")/jobs/$1"
 mapfile -d '' -t command < "$job" || exit 1
+# Steam adds its overlay and libraries of its own to everything it starts. Desktop apps are not made for them.
+unset LD_PRELOAD LD_LIBRARY_PATH SYSTEM_LD_LIBRARY_PATH SYSTEM_PATH STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH VK_INSTANCE_LAYERS \
+  ENABLE_VK_LAYER_VALVE_steam_overlay_1 ENABLE_VK_LAYER_VALVE_steam_fossilize_1 LC_ALL
+path=""
+IFS=: read -ra places <<< "$PATH"
+for place in "${places[@]}"; do [[ "$place" == */steam-runtime* || "$place" == */steamrt* ]] || path+="${path:+:}$place"; done
+export PATH="${path:-/usr/local/bin:/usr/bin:/bin}"
 env -0 > "$job.env"
 [ ${#command[@]} -gt 0 ] && exec "${command[@]}"
 """
@@ -40,8 +48,25 @@ class Apps:
         self.data = [Path(path) for path in dict.fromkeys([
             str(self.home / ".local/share"), str(self.home / ".local/share/flatpak/exports/share"), *extra,
             "/var/lib/flatpak/exports/share", "/usr/local/share", "/usr/share"])]
+        self.known, self.checked, self.state = {}, 0.0, None
+        self.pictures = None
 
     def installed(self):
+        """Read again only when a folder with apps has changed."""
+        if self.known and time.monotonic() - self.checked < 3:
+            return self.known
+        state = []
+        for base in self.data:
+            try:
+                state.append((str(base), (base / "applications").stat().st_mtime_ns))
+            except OSError:
+                pass
+        if state != self.state or time.monotonic() - self.checked > 300:
+            self.known, self.state, self.pictures = self.scan(), state, None
+        self.checked = time.monotonic()
+        return self.known
+
+    def scan(self):
         found = {}
         for base in self.data:
             folder = base / "applications"
@@ -126,9 +151,25 @@ class Apps:
 
     def all(self):
         apps = [app for app in self.installed().values() if app["listed"]]
-        # Settings pages of the desktop do nothing useful here
-        return [{"id": app["id"], "name": app["name"], "comment": app["comment"], "path": app["path"]} for app in sorted(apps, key=lambda app: app["name"].lower())
-                if not app["kinds"] & {"Screensaver", "X-KDE-settings-system"}]
+        # Settings pages of the desktop do nothing useful here, and games are in the library already
+        return [{"id": app["id"], "name": app["name"], "comment": app["comment"], "path": app["path"], "electron": self.electron(app)}
+                for app in sorted(apps, key=lambda app: app["name"].lower())
+                if not app["kinds"] & {"Screensaver", "X-KDE-settings-system"} and not any(part.startswith("steam://") for part in app["command"])]
+
+    def electron(self, app):
+        """The number of the argument that names a Flatpak made with Electron, or 0."""
+        if "app-base" not in app:
+            app["app-base"] = 0
+            for place, part in enumerate(app["command"]):
+                if place and re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+){2,}", part) and Path(app["command"][0]).name == "flatpak":
+                    for root in (Path("/var/lib/flatpak"), self.home / ".local/share/flatpak"):
+                        try:
+                            if "org.electronjs.Electron" in (root / "app" / part / "current/active/metadata").read_text(errors="replace"):
+                                app["app-base"] = place
+                        except OSError:
+                            pass
+                    break
+        return app["app-base"]
 
     def launch(self, app_id):
         """What Steam needs to keep this app in the library."""
@@ -138,28 +179,59 @@ class Apps:
         command = [part for part in self.command(app, "", False) if not re.fullmatch(r"@@u?", part)]
         return {"name": app["name"], "exe": f'"{self.program(command[0]) or command[0]}"', "folder": f'"{app["folder"] or self.home}"', "options": shlex.join(command[1:]), "windows": False}
 
-    def icon(self, app_id):
-        """The app's picture as a data address, or nothing."""
-        app = self.installed().get(app_id)
-        name = app and app["icon"]
-        if not name:
-            return None
-        if name.startswith("/"):
-            places = [Path(name)]
-        elif "/" in name or name.startswith("."):
-            return None
-        else:
-            sizes = ("128x128", "256x256", "96x96", "scalable", "64x64", "72x72", "48x48", "512x512", "32x32")
-            themes = [base / "icons/hicolor" / size / "apps" / f"{name}.{kind}" for base in self.data for size in sizes for kind in ("png", "svg")]
-            places = [*themes, *(base / "pixmaps" / f"{name}{end}" for base in self.data for end in (".png", ".svg", "")),
-                      *(base / "icons" / theme for base in self.data for theme in (f"breeze/apps/48/{name}.svg", f"breeze/apps/64/{name}.svg", f"Adwaita/scalable/apps/{name}.svg"))]
-        for place in places:
-            kind = {".png": "png", ".svg": "svg+xml"}.get(place.suffix.lower())
+    def find_pictures(self):
+        """Every app picture by name, from one walk through the folders instead of one search for each app."""
+        order = {size: place for place, size in enumerate(("128", "96", "256", "scalable", "64", "72", "48", "512", "32", "24", "22", "16"))}
+        found = {}
+
+        def add(name, rank, path):
+            if name not in found or rank < found[name][0]:
+                found[name] = (rank, path)
+
+        for level, base in enumerate(self.data):
+            for theme_rank, theme in enumerate(("hicolor", "breeze", "Adwaita")):
+                top = base / "icons" / theme
+                # hicolor/128x128/apps, and the other way around in Breeze
+                for pattern in ("*/apps", "apps/*"):
+                    for folder in top.glob(pattern):
+                        size = (folder.parent if pattern == "*/apps" else folder).name.split("x")[0].split("@")[0]
+                        try:
+                            names = os.listdir(folder)
+                        except OSError:
+                            continue
+                        for name in names:
+                            stem, dot, kind = name.rpartition(".")
+                            if kind in ("png", "svg") and dot:
+                                add(stem, (theme_rank, level, order.get(size, 99)), folder / name)
             try:
-                if kind and place.is_file() and place.stat().st_size < 400_000:
-                    return f"data:image/{kind};base64,{base64.b64encode(place.read_bytes()).decode()}"
+                for name in os.listdir(base / "pixmaps"):
+                    stem, dot, kind = name.rpartition(".")
+                    if kind in ("png", "svg") and dot:
+                        add(stem, (9, level, 0), base / "pixmaps" / name)
             except OSError:
                 pass
+        return {name: path for name, (_, path) in found.items()}
+
+    def icons(self, app_ids):
+        """Pictures as data addresses, for many apps at once."""
+        apps = self.installed()
+        if self.pictures is None:
+            self.pictures = self.find_pictures()
+        result = {}
+        for app_id in app_ids[:40]:
+            name = apps.get(app_id, {}).get("icon", "")
+            place = Path(name) if name.startswith("/") else self.pictures.get(re.sub(r"\.(png|svg)$", "", name))
+            result[app_id] = self.picture(place)
+        return result
+
+    @staticmethod
+    def picture(place):
+        kind = place and {".png": "png", ".svg": "svg+xml"}.get(place.suffix.lower())
+        try:
+            if kind and place.is_file() and place.stat().st_size < 400_000:
+                return f"data:image/{kind};base64,{base64.b64encode(place.read_bytes()).decode()}"
+        except OSError:
+            pass
         return None
 
     def command(self, app, target, is_file):
@@ -187,7 +259,7 @@ class Apps:
             result.append(target)
         return result
 
-    def prepare(self, app_id, target="", is_file=False):
+    def prepare(self, app_id, target="", is_file=False, software=False):
         """Everything Steam needs for a temporary shortcut. Without a target, the app just starts."""
         if target:
             self.kind(target, is_file)
@@ -205,6 +277,8 @@ class Apps:
         launcher.chmod(0o755)
         job = secrets.token_hex(16)
         command = self.command(app, target, is_file)
+        if software and (place := self.electron(app)):
+            command.insert(place + 1, "--disable-gpu")
         (jobs / job).write_bytes(b"\0".join(part.encode() for part in command) + b"\0")
         return {"job": job, "name": app["name"], "exe": f'"{launcher}"', "folder": f'"{app["folder"] or self.home}"'}
 

@@ -51,6 +51,7 @@ class Watch:
         self.current, self.before = self.folder / "record.jsonl", self.folder / "record-before.jsonl"
         self.shown = False
         self.standing = False
+        self.app = ""
         self.froze = False
         self.low = 0
         self.last_help = 0.0
@@ -65,7 +66,7 @@ class Watch:
             except ValueError:
                 # A line cut off half way is itself a sign
                 first, last = {}, {"shown": True}
-            if first.get("boot") != self.boot() and last.get("shown") and not last.get("end"):
+            if first.get("boot") != self.boot() and (last.get("shown") or last.get("app")) and not last.get("end"):
                 self.froze = True
             if self.froze or not self.before.exists():
                 os.replace(self.current, self.before)
@@ -88,7 +89,7 @@ class Watch:
 
     def sample(self):
         now = memory()
-        line = {"time": time.strftime("%T"), "shown": self.shown, "check": self.standing, "free": now["free"], "swapfree": now["swapfree"],
+        line = {"time": time.strftime("%T"), "shown": self.shown, "app": self.app, "check": self.standing, "free": now["free"], "swapfree": now["swapfree"],
                 "wait": [pressure(kind) for kind in ("memory", "cpu", "io")], "load": read("/proc/loadavg").split(" ")[0], "big": biggest()}
         return now, line
 
@@ -98,12 +99,12 @@ class Watch:
         while True:
             try:
                 now, line = await loop.run_in_executor(None, self.sample)
-                if self.shown:
+                if self.shown or self.app:
                     await loop.run_in_executor(None, self.write, line)
                 await self.judge(now, line["wait"][0])
             except OSError:
                 pass
-            await asyncio.sleep(5 if self.shown else 30)
+            await asyncio.sleep(5 if self.app else 10 if self.shown else 60)
 
     async def judge(self, now, waiting):
         """When memory is really gone, closing the page is better than a system that no longer answers."""
@@ -118,9 +119,17 @@ class Watch:
         if shown != self.shown:
             self.shown = shown
             try:
-                self.write({"time": time.strftime("%T"), "shown": shown})
+                self.write({"time": time.strftime("%T"), "shown": shown, "app": self.app})
             except OSError:
                 pass
+
+    def set_app(self, name, running):
+        """An app this plugin started. A freeze right after that says a lot."""
+        self.app = str(name)[:80] if running else ""
+        try:
+            self.write({"time": time.strftime("%T"), "shown": self.shown, "app": self.app, "note": f"{str(name)[:80]} {'starts' if running else 'closed'}"})
+        except OSError:
+            pass
 
     def end(self):
         try:

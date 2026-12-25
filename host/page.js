@@ -395,4 +395,5 @@
     if (document.readyState === 'complete') icon();
     else addEventListener('load', () => setTimeout(icon, 300));
   }
+  /* cursor */
 })(globalThis.__send);

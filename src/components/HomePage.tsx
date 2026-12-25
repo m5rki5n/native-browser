@@ -1,6 +1,6 @@
-import { DialogButton, Focusable, Menu, MenuItem, TextField, gamepadContextMenuClasses, showContextMenu, showModal } from 'decky-frontend-lib'
-import { ReactNode, VFC, useEffect, useRef, useState } from 'react'
-import { FaDownload, FaFolderOpen, FaHdd, FaKey, FaPlus, FaShoppingBag, FaTerminal, FaThLarge } from 'react-icons/fa'
+import { DialogButton, Focusable, Menu, MenuItem, gamepadContextMenuClasses, showContextMenu, showModal } from 'decky-frontend-lib'
+import { Fragment, ReactNode, VFC, useEffect, useRef, useState } from 'react'
+import { FaFolderOpen, FaHdd, FaPlus, FaShoppingBag, FaTerminal, FaThLarge } from 'react-icons/fa'
 import BrowserTabHandler from '../classes/BrowserTabHandler'
 import { TabManager } from '../classes/TabManager'
 import { favoritesManager } from '../classes/FavoritesManager'
@@ -11,10 +11,12 @@ import { note } from '../lib/diagnostics'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
 import { AppsPage } from './AppsPage'
-import { openAppStore, openPasswords } from './Passwords'
+import { homeOrder, isHidden } from './HomeLayout'
+import { HomeSearch } from './HomeSearch'
 import { DownloadRow } from './DownloadRow'
 import { FilesPage } from './FilesPage'
 import { StoragePage } from './StoragePage'
+import { StorePage } from './StorePage'
 import { ShortcutModal } from './ShortcutModal'
 import { SiteIcon, hostName } from './SiteIcon'
 
@@ -61,7 +63,6 @@ const Card: VFC<{ title: string, detail?: string, icon: ReactNode, onClick: () =
 
 /** The new tab page, built from Steam's own controls. */
 export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandler, footer: any }> = ({ tabManager, tabHandler, footer }) => {
-    const [query, setQuery] = useState('')
     const [, refresh] = useState(0)
     const redraw = () => refresh(count => count + 1)
     useEffect(() => { tabHandler.onFilesChange = redraw; return () => { tabHandler.onFilesChange = undefined } }, [])
@@ -80,8 +81,26 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
 
     const look = <style>{`
                 .nb-home { height: 100%; overflow-y: scroll; padding: calc(var(--browser-tabs, 0px) + 28px) 40px 60px; box-sizing: border-box; scroll-padding: calc(var(--browser-tabs, 0px) + 80px) 0 80px; }
-                .nb-home, .nb-files { animation: nb-in .2s ease-out; }
+                .nb-home { animation: nb-in .22s cubic-bezier(.2, .7, .3, 1); }
+                .nb-files, .nb-grid, .nb-apps, .nb-drives { animation: nb-up .26s cubic-bezier(.2, .7, .3, 1); }
                 @keyframes nb-in { from { opacity: 0; } }
+                @keyframes nb-up { from { opacity: 0; transform: translateY(8px); } }
+                /* Only what the graphics chip does by itself, so nothing here costs a new layout */
+                .nb-card.DialogButton, .nb-app.DialogButton, .nb-drive.DialogButton, .nb-offer.DialogButton { transition: transform .16s cubic-bezier(.2, .7, .3, 1), background-color .16s, color .16s; }
+                .nb-card.gpfocus, .nb-app.gpfocus, .nb-drive.gpfocus { transform: scale(1.03); z-index: 1; }
+                .nb-card:active, .nb-app:active, .nb-drive:active { transform: scale(.98); }
+                .nb-file.DialogButton { transition: background-color .12s, color .12s; }
+                .nb-app img { animation: nb-in .25s ease-out; }
+                .nb-fill > div { transition: width .5s cubic-bezier(.2, .7, .3, 1); }
+                .nb-offers { display: flex; flex-direction: column; gap: 2px; max-width: 720px; margin: -4px auto 14px; animation: nb-up .16s ease-out; }
+                .nb-offer.DialogButton { display: flex !important; align-items: center; gap: 12px; height: 38px; width: 100%; padding: 0 14px; text-align: left; font-size: 14px; }
+                .nb-offer .nb-icon { font-size: 13px; opacity: .6; }
+                .nb-offer .nb-detail { margin-left: auto; }
+                .nb-small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important; gap: 8px !important; }
+                .nb-small .nb-card.DialogButton { height: 38px; gap: 9px; padding: 0 10px; font-size: 13px; }
+                .nb-small .nb-icon { font-size: 15px; }
+                .nb-small .nb-icon img { width: 16px !important; height: 16px !important; }
+                @media (prefers-reduced-motion: reduce) { .nb-home, .nb-home * { animation: none !important; transition: none !important; } }
                 .nb-search { display: flex; gap: 10px; align-items: center; max-width: 720px; margin: 0 auto 10px; }
                 .nb-search > :first-child { flex: 1; }
                 .nb-search button { width: auto !important; min-width: 100px; }
@@ -119,6 +138,7 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
         redraw()
         selectFiles()
     }
+    if (tabHandler.tool === 'store') return <>{look}<StorePage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.tool === 'storage') return <>{look}<StoragePage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.tool === 'apps') return <>{look}<AppsPage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.filesFolder !== undefined) return <>
@@ -127,62 +147,58 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
             onFolder={folder => { tabHandler.filesFolder = folder }} onLeave={leave} />
     </>
 
+    const parts: { [id: string]: ReactNode } = {
+        tools: <Section title='Files and Apps'>
+            <Focusable className='nb-grid nb-downloads'>
+                <Card title='Files' icon={<FaFolderOpen />} onClick={() => tabManager.showFiles('~')} />
+                <Card title='Apps' icon={<FaThLarge />} onClick={() => tabManager.showTool('apps')} />
+                <Card title='App Store' icon={<FaShoppingBag />} onClick={() => tabManager.showTool('store')} />
+                <Card title='Terminal' icon={<FaTerminal />} onClick={() => void tabManager.openTool('terminal')} />
+                <Card title='Storage' icon={<FaHdd />} onClick={() => tabManager.showTool('storage')} />
+            </Focusable>
+        </Section>,
+        shortcuts: <Section title='Shortcuts'>
+            <Focusable className='nb-grid'>
+                {shortcuts.list.map(({ title, url, icon }) => <Card key={url} title={title} icon={<SiteIcon url={url} icon={icon} />} onClick={() => open(url)} more={footer.onMenuButton}
+                    actions={[
+                        { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
+                        { label: 'Edit', run: () => editShortcut(url) },
+                        { label: 'Move Left', run: () => { shortcuts.move(url, -1); redraw() } },
+                        { label: 'Move Right', run: () => { shortcuts.move(url, 1); redraw() } },
+                        { label: 'Remove', run: () => { shortcuts.remove(url); redraw() }, destructive: true },
+                    ]} />)}
+                <Card title='Add Shortcut' icon={<FaPlus className='nb-more' />} onClick={() => editShortcut()} />
+            </Focusable>
+        </Section>,
+        favorites: saved.length > 0 && <Section title='Favorites'>
+            <Focusable className='nb-grid'>
+                {saved.map(({ title, url, path }) => <Card key={path.join('/')} title={title} detail={hostName(url)} icon={<SiteIcon url={url} />} onClick={() => open(url)} more={footer.onMenuButton}
+                    actions={[
+                        { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
+                        { label: 'Remove', run: () => { favoritesManager.delete(path); redraw() }, destructive: true },
+                    ]} />)}
+            </Focusable>
+        </Section>,
+        recent: recent.length > 0 && <Section title='Recent Sites'>
+            <Focusable className='nb-grid nb-small'>
+                {recent.slice(0, 10).map(({ title, url, icon }) => <Card key={url} title={title || hostName(url)} icon={<SiteIcon url={url} icon={icon} />} onClick={() => open(url)} more={footer.onMenuButton}
+                    actions={[
+                        { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
+                        ...(shortcuts.has(url) ? [] : [{ label: 'Add to Shortcuts', run: () => { shortcuts.add({ title: title || hostName(url), url, ...(icon && { icon }) }); redraw() } }]),
+                        { label: 'Remove', run: () => { settingsManager.setSetting('recent', recent.filter(item => item.url !== url)); redraw() }, destructive: true },
+                    ]} />)}
+            </Focusable>
+        </Section>,
+    }
+
     return (
         <Focusable className='nb-home' {...footer} ref={page}>
             {look}
-            <Focusable className='nb-search'>
-                <TextField value={query} onChange={evt => setQuery(evt.target.value)}
-                    onKeyDown={(evt: any) => { if (evt.key === 'Enter') open(query) }}
-                    // @ts-ignore
-                    placeholder='Search or enter a web address' strEnterKeyLabel='Go' onEnterKeyPress={() => (open(query), 'VKClose')} />
-                <DialogButton onClick={() => open(query)}>Go</DialogButton>
-            </Focusable>
-            <Section title='Shortcuts'>
-                <Focusable className='nb-grid'>
-                    {shortcuts.list.map(({ title, url, icon }) => <Card key={url} title={title} icon={<SiteIcon url={url} icon={icon} />} onClick={() => open(url)} more={footer.onMenuButton}
-                        actions={[
-                            { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
-                            { label: 'Edit', run: () => editShortcut(url) },
-                            { label: 'Move Left', run: () => { shortcuts.move(url, -1); redraw() } },
-                            { label: 'Move Right', run: () => { shortcuts.move(url, 1); redraw() } },
-                            { label: 'Remove', run: () => { shortcuts.remove(url); redraw() }, destructive: true },
-                        ]} />)}
-                    <Card title='Add Shortcut' icon={<FaPlus className='nb-more' />} onClick={() => editShortcut()} />
-                </Focusable>
-            </Section>
-            {saved.length > 0 && <Section title='Favorites'>
-                <Focusable className='nb-grid'>
-                    {saved.map(({ title, url, path }) => <Card key={path.join('/')} title={title} detail={hostName(url)} icon={<SiteIcon url={url} />} onClick={() => open(url)} more={footer.onMenuButton}
-                        actions={[
-                            { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
-                            { label: 'Remove', run: () => { favoritesManager.delete(path); redraw() }, destructive: true },
-                        ]} />)}
-                </Focusable>
-            </Section>}
-            {recent.length > 0 && <Section title='Recent sites'>
-                <Focusable className='nb-grid'>
-                    {recent.map(({ title, url, icon }) => <Card key={url} title={title || hostName(url)} detail={hostName(url)} icon={<SiteIcon url={url} icon={icon} />} onClick={() => open(url)} more={footer.onMenuButton}
-                        actions={[
-                            { label: 'Open in New Tab', run: () => void tabManager.createTab(url) },
-                            ...(shortcuts.has(url) ? [] : [{ label: 'Add to Shortcuts', run: () => { shortcuts.add({ title: title || hostName(url), url, ...(icon && { icon }) }); redraw() } }]),
-                            { label: 'Remove', run: () => { settingsManager.setSetting('recent', recent.filter(item => item.url !== url)); redraw() }, destructive: true },
-                        ]} />)}
-                </Focusable>
-            </Section>}
-            <Section title='Files and Apps'>
-                <Focusable className='nb-grid nb-downloads'>
-                    <Card title='Downloads' icon={<FaDownload />} onClick={() => tabManager.showFiles('')} />
-                    <Card title='All Files' icon={<FaFolderOpen />} onClick={() => tabManager.showFiles('~')} />
-                    <Card title='Apps' icon={<FaThLarge />} onClick={() => tabManager.showTool('apps')} />
-                    <Card title='App Store' icon={<FaShoppingBag />} onClick={() => void openAppStore()} />
-                    <Card title='Passwords' icon={<FaKey />} onClick={() => void openPasswords()} />
-                    <Card title='Terminal' icon={<FaTerminal />} onClick={() => void tabManager.openTool('terminal')} />
-                    <Card title='Storage' icon={<FaHdd />} onClick={() => tabManager.showTool('storage')} />
-                </Focusable>
-            </Section>
+            <HomeSearch open={open} />
             {active.length > 0 && <Section title='Downloading'>
                 {active.map(entry => <DownloadRow key={entry.id} entry={entry} activeTab={tabManager.activeTab} onChange={redraw} />)}
             </Section>}
+            {homeOrder().filter(id => !isHidden(id)).map(id => <Fragment key={id}>{parts[id]}</Fragment>)}
             <div className='nb-title' style={{ textTransform: 'none', fontWeight: 400, letterSpacing: 0 }}>
                 Steam's web engine has known security flaws. Avoid untrusted sites and important accounts.
             </div>

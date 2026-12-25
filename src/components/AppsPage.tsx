@@ -7,14 +7,13 @@ import { settingsManager } from '../classes/SettingsManager'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
 import { addToSteam } from './AddToSteamModal'
-import { openApp } from './Passwords'
+import { toaster } from '../lib/toaster'
 
 const favorites = () => settingsManager.settings.favoriteApps ?? []
 
-const AppIcon: VFC<{ id: string }> = ({ id }) => {
-    const [icon, setIcon] = useState<string | null>()
-    useEffect(() => { let here = true; void externalApps.icon(id).then(icon => { if (here) setIcon(icon) }); return () => { here = false } }, [id])
-    return icon ? <img src={icon} style={{ width: 40, height: 40, objectFit: 'contain' }} onError={() => setIcon(null)} /> : <FaWindowMaximize style={{ width: 40, opacity: .5 }} />
+async function openApp(app: InstalledApp) {
+    toaster.show(app.name, 'Opening…')
+    try { await externalApps.open(app) } catch (e: any) { toaster.show(app.name, e.message) }
 }
 
 const AppMenu: VFC<{ app: InstalledApp, redraw: () => void, more?: () => void }> = ({ app, redraw, more }) => {
@@ -28,6 +27,11 @@ const AppMenu: VFC<{ app: InstalledApp, redraw: () => void, more?: () => void }>
                 settingsManager.setSetting('favoriteApps', favorite ? favorites().filter(id => id !== app.id) : [...favorites(), app.id])
                 redraw()
             }}>{favorite ? 'Remove from Favorites' : 'Add to Favorites'}</MenuItem>
+            {!!app.electron && <MenuItem onClick={() => {
+                const software = !externalApps.usesSoftware(app)
+                settingsManager.setSetting('softwareApps', { ...settingsManager.settings.softwareApps, [app.id]: software })
+                toaster.show(app.name, software ? 'Starts without graphics acceleration' : 'Starts with graphics acceleration')
+            }}>{externalApps.usesSoftware(app) ? 'Turn On Graphics Acceleration' : 'Turn Off Graphics Acceleration'}</MenuItem>}
             <MenuItem onClick={() => void addToSteam(externalApps.launch(app.id))}>Add to Steam</MenuItem>
             <div className={gamepadContextMenuClasses.ContextMenuSeparator} />
             <MenuItem onClick={() => setTimeout(() => more?.(), 100)}>Browser Options</MenuItem>
@@ -37,7 +41,9 @@ const AppMenu: VFC<{ app: InstalledApp, redraw: () => void, more?: () => void }>
 
 /** Everything installed on this device, opened without adding it to the Steam library */
 export const AppsPage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLeave: () => void }> = ({ tabHandler, footer, onLeave }) => {
-    const [apps, setApps] = useState<InstalledApp[]>()
+    const [apps, setApps] = useState(externalApps.lastList)
+    // The search box comes a moment later. Steam selects the first thing there is, and that should be an app.
+    const [settled, setSettled] = useState(false)
     const [error, setError] = useState('')
     const [query, setQuery] = useState('')
     const [, refresh] = useState(0)
@@ -45,13 +51,21 @@ export const AppsPage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLeave
     const page = useRef<HTMLDivElement>(null)
     useEffect(() => {
         let here = true
+        const update = () => { if (here) redraw() }
         externalApps.all().then(apps => {
             if (!here) return
             setApps(apps)
-            setTimeout(() => focusElement(page.current?.querySelector<HTMLElement>('.nb-app')), 40)
+            void externalApps.loadIcons([...favorites(), ...apps.map(({ id }) => id)].filter((id, i, all) => all.indexOf(id) === i), update)
         }, e => here && setError(e.message))
         return () => { here = false }
     }, [])
+    const ready = !!apps
+    useEffect(() => {
+        if (!ready) return
+        const select = setTimeout(() => focusElement(page.current?.querySelector('.nb-app') as HTMLElement | null), 40)
+        const settle = setTimeout(() => setSettled(true), 180)
+        return () => { clearTimeout(select); clearTimeout(settle) }
+    }, [ready])
     useEffect(() => { tabHandler.homeBack = onLeave; return () => { tabHandler.homeBack = undefined } })
 
     const wanted = (apps ?? []).filter(({ name, comment }) => `${name} ${comment}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -66,11 +80,11 @@ export const AppsPage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLeave
                 .nb-app.DialogButton { display: flex !important; align-items: center; gap: 14px; min-width: 0; width: 100%; height: 68px; padding: 0 14px; text-align: left; }
                 .nb-app .nb-icon { width: 40px; justify-content: center; }
             `}</style>
-            <Focusable className='nb-search'>
+            <div style={{ minHeight: 50 }}>{(settled || !!error) && <Focusable className='nb-search'>
                 <TextField value={query} onChange={evt => setQuery(evt.target.value)}
                     // @ts-ignore
                     placeholder='Search your apps' />
-            </Focusable>
+            </Focusable>}</div>
             {error && <div className='nb-detail'>{error}</div>}
             {apps && !groups.length && <div className='nb-detail'>{query ? 'No app matches' : 'No apps found'}</div>}
             {groups.map(({ title, list }) => <div key={title}>
@@ -78,7 +92,8 @@ export const AppsPage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLeave
                 <Focusable className='nb-apps'>
                     {list.map(app => <DialogButton key={app.id} className='nb-app' onClick={() => void openApp(app)}
                         onMenuButton={() => showContextMenu(<AppMenu app={app} redraw={redraw} more={footer.onMenuButton} />)} onMenuActionDescription='Options'>
-                        <div className='nb-icon'><AppIcon id={app.id} /></div>
+                        <div className='nb-icon'>{externalApps.icons.get(app.id) ? <img src={externalApps.icons.get(app.id)!} style={{ width: 40, height: 40, objectFit: 'contain' }} /> :
+                            <FaWindowMaximize style={{ width: 40, opacity: externalApps.icons.has(app.id) ? .5 : .15 }} />}</div>
                         <div className='nb-text'>
                             <div className='nb-name'>{app.name}</div>
                             <div className='nb-detail'>{externalApps.isRunning(app.id) ? 'Open' : app.comment}</div>

@@ -10,6 +10,7 @@ class Pointer {
     this.available = false;
     this.confirmed = false;
     this.suspended = false;
+    this.away = false;
     this.travelled = 0;
     this.doubts = 0;
     this.lastUsed = 0;
@@ -35,7 +36,8 @@ class Pointer {
   setActive(on) { this.send({ t: 'active', on }); }
 
   // Something else has the controller: a menu, a dialog or the keyboard.
-  suspend(on) {
+  suspend(on, away = false) {
+    if (away !== this.away) { this.away = away; this.send({ t: 'away', on: away }); }
     if (on === this.suspended) return;
     this.suspended = on;
     this.send({ t: 'suspend', on });

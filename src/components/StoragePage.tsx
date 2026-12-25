@@ -7,10 +7,21 @@ import { tabManager } from '../classes/TabManager'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
 import { toaster } from '../lib/toaster'
+import { settingsManager } from '../classes/SettingsManager'
 import { size } from './DownloadRow'
 
 const overview = (id: string) => (window as any).appStore?.GetAppOverviewByAppID(Number(id))
 const shortcutType = 1073741824
+
+/** Steam forgets the name of a shortcut together with it, so keep them */
+export function rememberShortcuts() {
+    const apps: any[] = Array.from((window as any).appStore?.m_mapApps?.values?.() ?? [])
+    const known = settingsManager.settings.shortcutNames ?? {}
+    const temporary = settingsManager.settings.temporaryShortcuts ?? []
+    const names = { ...known }
+    for (const app of apps) if (app?.app_type === shortcutType && app.display_name && !temporary.includes(app.appid)) names[app.appid >>> 0] = app.display_name
+    if (JSON.stringify(names) !== JSON.stringify(known)) settingsManager.setSetting('shortcutNames', names)
+}
 
 /** A game's prefix and shader cache together */
 interface Game { id: string, name: string, state: 'used' | 'uninstalled' | 'gone', items: StoredItem[], hint: string[], game: string }
@@ -24,7 +35,7 @@ function gamesOf(items: StoredItem[]): Game[] {
     for (const item of items) {
         const app = overview(item.id)
         const shortcut = app?.app_type === shortcutType
-        const game: Game = found.get(item.id) ?? { id: item.id, name: item.name || app?.display_name || '', state: item.installed || shortcut || !knows ? 'used' : app ? 'uninstalled' : 'gone', items: [], hint: [], game: item.game }
+        const game: Game = found.get(item.id) ?? { id: item.id, name: item.name || app?.display_name || settingsManager.settings.shortcutNames?.[item.id] || (item.was !== '*' && item.was) || '', state: item.installed || shortcut || !knows ? 'used' : app ? 'uninstalled' : 'gone', items: [], hint: [], game: item.game }
         game.items.push(item)
         if (item.hint.length) game.hint = item.hint
         found.set(item.id, game)
@@ -65,6 +76,7 @@ export const StoragePage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLe
     const first = (row = '.nb-stored') => setTimeout(() => focusElement(page.current?.querySelector<HTMLElement>(row)), 40)
 
     useEffect(() => {
+        rememberShortcuts()
         storage<StorageOverview>('overview').then(async next => {
             if (!here.current) return
             setData(next)
@@ -105,16 +117,19 @@ export const StoragePage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLe
 
     const total = (game: Game) => game.items.reduce((sum, { path }) => sum + (sizes[path] ?? 0), 0)
     const measured = (game: Game) => game.items.every(({ path }) => path in sizes)
-    const games = gamesOf(data?.items ?? []).sort((a, b) => total(b) - total(a))
+    const all = gamesOf(data?.items ?? []).sort((a, b) => total(b) - total(a))
+    // A shader cache alone holds nothing anyone would miss, so those need no names
+    const scraps = all.filter(game => game.state === 'gone' && game.items.every(({ kind }) => kind === 'shaders'))
+    const games = all.filter(game => !scraps.includes(game))
     const Row: VFC<{ game: Game }> = ({ game }) => {
         const menu = () => showContextMenu(<GameMenu game={game} onDelete={items => void remove(items)} more={footer.onMenuButton} />)
         const cache = game.items.filter(({ kind }) => kind === 'shaders').reduce((sum, { path }) => sum + (sizes[path] ?? 0), 0)
-        const detail = [game.items.some(({ kind }) => kind === 'prefix') ? 'Prefix' : '', cache > 1e6 ? `Shaders ${size(cache)}` : '', game.name ? '' : game.hint.length ? `Has files from ${game.hint.join(', ')}` : 'Nothing in it tells which game', `No. ${game.id}`]
+        const detail = [game.items.some(({ kind }) => kind === 'prefix') ? 'Prefix' : '', cache > 1e6 ? `Shaders ${size(cache)}` : '', game.name ? '' : game.hint.length ? `Has files from ${game.hint.join(', ')}` : game.items[0].shortcut ? 'A Non-Steam game that was removed' : 'Not in your library', `No. ${game.id}`]
         return (
             <DialogButton className='nb-file nb-stored' onClick={menu} onMenuButton={menu} onMenuActionDescription='Options'>
                 <div className='nb-icon'>{game.state === 'used' ? <FaSteam /> : <FaGhost style={{ opacity: .6 }} />}</div>
                 <div className='nb-text'>
-                    <div className='nb-name'>{game.name || game.hint[0] || 'Unknown game'}</div>
+                    <div className='nb-name'>{game.name || game.hint[0] || (game.items[0].shortcut ? 'Removed Non-Steam Game' : 'Unknown Game')}</div>
                     <div className='nb-detail'>{detail.filter(Boolean).join(' · ')}</div>
                 </div>
                 <div className='nb-detail'>{measured(game) ? size(total(game)) : '…'}</div>
@@ -167,6 +182,15 @@ export const StoragePage: VFC<{ tabHandler: BrowserTabHandler, footer: any, onLe
                     </DialogButton>)}
                 </Focusable>
                 {group('gone', 'Leftovers', 'These belong to games that are not in your library. You removed them, or they belong to another account on this device. Saves may still be inside.')}
+                {!!scraps.length && <div>
+                    <div className='nb-title'>Old Shader Caches</div>
+                    <Focusable className='nb-files'><DialogButton className='nb-file nb-stored' onClick={() => showModal(<ConfirmModal strTitle='Delete Old Shader Caches?' strDescription='They belong to nothing in your library, and hold no saves.' strOKButtonText='Delete' onOK={() => void remove(scraps.flatMap(({ items }) => items))} />)}>
+                        <div className='nb-icon'><FaGhost style={{ opacity: .6 }} /></div>
+                        <div className='nb-text'><div className='nb-name'>Clean Up {scraps.length} Old Shader {scraps.length === 1 ? 'Cache' : 'Caches'}</div>
+                            <div className='nb-detail'>From games and apps that are gone</div></div>
+                        <div className='nb-detail'>{size(scraps.reduce((sum, game) => sum + total(game), 0))}</div>
+                    </DialogButton></Focusable>
+                </div>}
                 {group('uninstalled', 'Not Installed', 'You own these games, but they are not installed. Their prefixes may hold saves for later.')}
                 {group('used', 'In Use', 'Prefixes hold the Windows files, settings and often the saves of a game.')}
                 {!!data.loose.length && <div>

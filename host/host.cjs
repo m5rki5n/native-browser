@@ -14,7 +14,9 @@ const endpoint = process.env.BROWSER_DEVTOOLS || 'http://127.0.0.1:8080';
 const dataDirectory = process.env.BROWSER_DATA || path.join(os.tmpdir(), 'browser-host');
 const world = 'browser-plugin';
 const openSource = fs.readFileSync(path.join(__dirname, 'open.js'), 'utf8');
-const pageSource = fs.readFileSync(path.join(__dirname, 'page.js'), 'utf8');
+const pageScript = fs.readFileSync(path.join(__dirname, 'page.js'), 'utf8');
+// With the cursor's look inside, so that no page shows another one first
+const pageSource = () => pageScript.replace('/* cursor */', () => settings.cursor ? `globalThis.sb.cursor(${JSON.stringify(settings.cursor)});` : '');
 const types = {
   Document: 'subFrame', Stylesheet: 'stylesheet', Image: 'image', Media: 'media', Font: 'font', Script: 'script',
   XHR: 'xhr', Fetch: 'xhr', Ping: 'ping',
@@ -104,7 +106,7 @@ class Tab {
     if (!sessionId) this.url = frameTree.frame.url;
     await call('Runtime.enable');
     await call('Runtime.addBinding', { name: '__send', executionContextName: world });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: pageSource, worldName: world, runImmediately: true });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: pageSource(), worldName: world, runImmediately: true });
     await optional('Runtime.addBinding', { name: '__open' });
     await optional('Page.addScriptToEvaluateOnNewDocument', { source: openSource });
     await optional('Fetch.enable', { patterns });
@@ -545,7 +547,7 @@ class Tab {
         this.mainContext = executionContextId;
         if (!await works(executionContextId)) {
           await call('Runtime.addBinding', { name: '__send', executionContextName: world });
-          await call('Runtime.evaluate', { expression: pageSource, contextId: executionContextId });
+          await call('Runtime.evaluate', { expression: pageSource(), contextId: executionContextId });
         }
         const repaired = await works(this.mainContext);
         log('page script', repaired ? 'repaired' : 'missing', hostname(this.url));
@@ -649,12 +651,14 @@ const commands = {
     if (id) { tabs.get(id)?.setQuiet(pointer.suspended); }
     clearTimeout(mouseTimer);
     if (id) openMouse(true);
-    else mouseTimer = setTimeout(() => openMouse(false), 15000);
+    else mouseTimer = setTimeout(() => openMouse(false), 120000);
     void tabs.get(id)?.ensure();
   },
   // Steam's own D-pad style presses, for controllers that cannot be read directly
   stick: ({ v }) => pointer.send({ t: 'stick', v }),
-  suspend: ({ on }) => pointer.suspend(!!on),
+  suspend: ({ on, away }) => pointer.suspend(!!on, !!away),
+  // Plugged in early, because the system takes a moment to show a new mouse
+  ready: () => { clearTimeout(mouseTimer); openMouse(true); if (!activeTab) mouseTimer = setTimeout(() => openMouse(false), 120000); },
   press: ({ id, down, button = 'left' }) => { const tab = tabs.get(id); if (tab) pointer.press(tab, button, !!down); },
   release: ({ id }) => { const tab = tabs.get(id); if (tab?.inUse) tab.release(); },
   // The backend's answer about the virtual mouse

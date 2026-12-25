@@ -1,7 +1,9 @@
 """Calls the plugin through Decky the way its interface does. See decky.sh."""
 
 import asyncio
+import gzip
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -85,6 +87,28 @@ async def main():
         for action, arguments in (("all", {}), ("choices", {"target": "magnet:?xt=1"})):
             answer = await call("apps", action=action, arguments=arguments)
             check(f"apps {action}", "result" in answer, answer)
+        catalog = Path.home() / ".local/share/flatpak/appstream/flathub" / os.uname().machine / "active"
+        catalog.mkdir(parents=True, exist_ok=True)
+        with gzip.open(catalog / "appstream.xml.gz", "wt") as file:
+            file.write('<components><component type="desktop-application"><id>org.test.Paint</id><name>Paint</name><summary>Draws</summary>'
+                       '<description><p>Hello</p></description><bundle type="flatpak">app/org.test.Paint/x/stable</bundle></component></components>')
+        answer = await call("store", action="browse", arguments={"query": "paint"})
+        check("store search", [app["id"] for app in answer.get("result", {}).get("apps", [])] == ["org.test.Paint"], answer)
+        answer = await call("store", action="detail", arguments={"app_id": "org.test.Paint"})
+        check("store details", answer.get("result", {}).get("text") == ["Hello"], answer)
+        answer = await call("store", action="icons", arguments={"app_ids": ["org.test.Paint"]})
+        check("store icons", answer.get("result") == {"org.test.Paint": None}, answer)
+        if Path("/usr/local/bin/flatpak").is_file():
+            answer = await call("store", action="start", arguments={"action": "install", "app_id": "org.test.Paint"})
+            for _ in range(20):
+                await asyncio.sleep(0.5)
+                answer = await call("store", action="progress", arguments={})
+                if (answer.get("result") or {}).get("done"):
+                    break
+            check("store install", (answer.get("result") or {}).get("done") and not answer["result"]["error"] and answer["result"]["percent"] == 50, answer)
+        answer = await call("apps", action="icons", arguments={"app_ids": ["none.desktop"]})
+        check("app icons", "result" in answer, answer)
+        check("suggestions", isinstance(await call("suggest", query="weather", engine=0), dict))
         answer = await call("updates")
         check("looks for updates", "result" in answer or "RuntimeError" in answer.get("error", ""), answer)
         answer = await call("problem", save=True)

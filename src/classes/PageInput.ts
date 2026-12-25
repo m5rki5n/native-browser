@@ -93,7 +93,13 @@ export class PageInput {
         return undefined
     }
 
+    private skipped = 0
+    /** Another app is in front of Steam */
+    static get away() { return PageInput.focusedApp !== steamApp }
+
     private update = () => {
+        // Nothing here changes behind another app, so hardly look
+        if (PageInput.away && this.owner === 'another app' && ++this.skipped % 20) return
         const page = this.page
         const taker = page ? this.taker : ''
         const owner = !page ? 'Steam' : taker || 'page'
@@ -105,7 +111,7 @@ export class PageInput {
                 page?.release()
             }
         }
-        pointer.suspend(!!taker)
+        pointer.suspend(!!taker, taker === 'another app')
         if (owner === 'page') this.reclaim(page!)
         else if (!page) this.keepHomeFocus()
     }

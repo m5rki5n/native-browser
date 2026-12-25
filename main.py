@@ -19,6 +19,8 @@ from files import FileError, Files  # noqa: E402
 from mouse import Mouse  # noqa: E402
 from storage import Storage  # noqa: E402
 from tools import ToolError, Tools  # noqa: E402
+from store import Store, StoreError  # noqa: E402
+from suggestions import Suggestions  # noqa: E402
 from updates import Updates  # noqa: E402
 from watch import Watch  # noqa: E402
 
@@ -38,8 +40,15 @@ logger = decky_plugin.logger
 
 def clean_environment():
     """Drop the library paths Decky's bundled Python leaks into host programs."""
-    return {key: value for key, value in os.environ.items()
-            if key not in {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD"}}
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD"}}
+    # Decky is a system service, so nothing tells it where the user's own services are
+    runtime = f"/run/user/{os.getuid()}"
+    if os.path.isdir(runtime):
+        environment.setdefault("XDG_RUNTIME_DIR", runtime)
+        if os.path.exists(f"{runtime}/bus"):
+            environment.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+    return environment
 
 
 files = Files(getattr(decky_plugin, "DECKY_USER_HOME", None) or Path.home(), clean_environment(), runtime_directory)
@@ -48,6 +57,8 @@ storage = Storage(files)
 apps = Apps(files.home, clean_environment())
 updates = Updates(plugin_directory)
 tools = Tools(files, clean_environment())
+suggestions = Suggestions()
+store = Store(files.home, runtime_directory / "store", clean_environment())
 
 
 class Bridge:
@@ -63,6 +74,8 @@ class Bridge:
         self.detail = ""
         self.tasks = []
         self.mouse = Mouse()
+        # The helper takes memory, so it only runs from the first use of the browser until some time after the last
+        self.wanted = asyncio.Event()
         self.watch = Watch(runtime_directory / "watch", clean_environment(), self.relieve)
 
     async def start(self):
@@ -99,6 +112,16 @@ class Bridge:
         if path.suffix.lower() in {".html", ".htm", ".svg"}:
             headers["Content-Security-Policy"] = "sandbox"
         return aiohttp.web.FileResponse(path, headers=headers)
+
+    async def set_wanted(self, wanted):
+        if wanted == self.wanted.is_set():
+            return
+        if wanted:
+            self.wanted.set()
+        else:
+            self.wanted.clear()
+            self.watch.set_shown(False)
+            await self.end_helper()
 
     async def relieve(self):
         logger.info("Memory is gone, closing the page")
@@ -154,6 +177,9 @@ class Bridge:
             async for message in socket:
                 if message.type != aiohttp.WSMsgType.TEXT:
                     continue
+                if message.data in ('{"t":"wake"}', '{"t":"sleep"}'):
+                    await self.set_wanted(message.data == '{"t":"wake"}')
+                    continue
                 helper = self.helper
                 if helper and helper.returncode is None and "\n" not in message.data:
                     try:
@@ -182,6 +208,10 @@ class Bridge:
     async def run_helper(self):
         delay = 2
         while True:
+            if not self.wanted.is_set():
+                await self.set_status("asleep")
+                await self.wanted.wait()
+                delay = 2
             try:
                 await self.set_status("preparing")
                 runtime = await self.find_runtime()
@@ -211,7 +241,10 @@ class Bridge:
                 finally:
                     errors.cancel()
                     self.mouse.disconnect()
-                await self.set_status("stopped", f"The helper stopped ({await helper.wait()}). Restarting.")
+                code = await helper.wait()
+                if not self.wanted.is_set():
+                    continue
+                await self.set_status("stopped", f"The helper stopped ({code}). Restarting.")
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -285,7 +318,7 @@ class Plugin:
             if action == "forward":
                 await apps.forward(**arguments)
                 return {"result": True}
-            if action not in {"choices", "prepare", "all", "icon", "launch"}:
+            if action not in {"choices", "prepare", "all", "icons", "launch"}:
                 return {"error": "Unknown action"}
             if arguments.get("is_file"):
                 arguments = {**arguments, "target": str(files.existing(arguments["target"]))}
@@ -314,6 +347,29 @@ class Plugin:
             return {"saved": await bridge.watch.report(folder / "Native-Browser-Report.txt", updates.version)}
         except OSError as error:
             return {"error": error.strerror or str(error)}
+
+    async def app_state(self, name: str, running: bool):
+        """For the record: an app this plugin started is on screen."""
+        if bridge:
+            await asyncio.get_running_loop().run_in_executor(None, bridge.watch.set_app, name, running)
+
+    async def store(self, action: str, arguments: dict):
+        try:
+            if action in ("start", "cancel", "progress"):
+                return {"result": getattr(store, action)(**arguments)}
+            if action not in ("browse", "detail", "icons", "updates"):
+                return {"error": "Unknown action"}
+            return {"result": await getattr(store, action)(**arguments)}
+        except StoreError as error:
+            return {"error": str(error)}
+        except OSError as error:
+            return {"error": error.strerror or str(error)}
+
+    async def suggest(self, query: str, engine: int):
+        try:
+            return {"result": await suggestions.find(query, engine)}
+        except Exception as error:
+            return {"error": type(error).__name__}
 
     async def updates(self):
         try:

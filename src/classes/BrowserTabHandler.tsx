@@ -41,7 +41,7 @@ export default class BrowserTabHandler {
     /** The folder shown in place of the home page, '' for Downloads */
     filesFolder?: string
     /** Another built-in page shown in place of the home page */
-    tool?: 'apps' | 'storage'
+    tool?: 'apps' | 'storage' | 'store'
     /** Goes up when the files should start over at another folder */
     filesVisit = 0
     /** Opened right at this folder from elsewhere, so B leaves from there instead of going up */
@@ -217,7 +217,7 @@ export default class BrowserTabHandler {
     }
 
     //make sure this is an arrow function so 'this' keeps its reference as this class instance
-    get homeTitle() { return this.tool ? { apps: 'Apps', storage: 'Storage' }[this.tool] : this.filesFolder !== undefined ? 'Files' : 'Home' }
+    get homeTitle() { return this.tool ? { apps: 'Apps', storage: 'Storage', store: 'App Store' }[this.tool] : this.filesFolder !== undefined ? 'Files' : 'Home' }
 
     onSetTitle = (title: string) => {
         if (this.isHome) title = this.homeTitle

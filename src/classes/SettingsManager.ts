@@ -34,7 +34,15 @@ interface Settings {
     shortcuts?: { url: string, title: string, icon?: string }[]
     /** Apps shown first in the launcher */
     favoriteApps?: string[]
-    passwordApp?: { id: string, name: string }
+    /** Apps that start without the graphics chip, or not, where the user said so */
+    softwareApps?: { [id: string]: boolean }
+    /** Sections of the home page in their order, and those not shown */
+    homeOrder?: string[]
+    homeHidden?: string[]
+    /** Search suggestions, on unless turned off */
+    suggestions?: boolean
+    /** Names of shortcuts, for when they are gone and only their files are left */
+    shortcutNames?: { [id: string]: string }
     /** Folders with a button at the top of the file manager */
     pinnedFolders?: string[]
     fileSort?: { by: 'auto' | 'name' | 'date' | 'size' | 'type', reverse: boolean }

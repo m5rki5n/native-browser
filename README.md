@@ -30,6 +30,8 @@ This is an unofficial, modified version (a fork) of Web Browser, changed since D
 - [Master Browser](https://github.com/soullegacyvn-ux/Master-Browser) by Vincent (MIT, see `LICENSE-master-browser`).
   This provides the controller pointer, YouTube filter and the basis of the ad blocker.
 
+The app store reads the catalog of [Flathub](https://flathub.org) that Flatpak keeps on the device, and installs through Flatpak.
+
 Opening links in desktop apps follows the method of [Desktop Apps](https://github.com/allmazz/decky-desktop-apps) by
 Kirill Nikiforov (GPL-3.0).
 

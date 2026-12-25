@@ -5,6 +5,7 @@ import { note, watchForStalls } from '../lib/diagnostics'
 import { status } from '../pluginState'
 import { keepCursorVisible } from '../classes/Pointer'
 import { host } from '../classes/Host'
+import { PageInput } from '../classes/PageInput'
 import { updates } from '../classes/Updates'
 import { setFullscreen } from '../lib/fullscreen'
 import { hideTabLabel } from '../lib/tabLabel'
@@ -57,6 +58,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
 
     useEffect(() => {
         rerenderBrowser = () => setUpdate(state => !state)
+        host.wake()
         tabManager.isShown = true
         tabManager.syncActive()
         void updates.checkSoon()
@@ -68,6 +70,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
         pageInput.start()
         let native = false
         const menuTimer = setInterval(() => {
+            if (PageInput.away) return
             const nowNative = !!tabManager.getActiveTabHandler()?.hasNativeControls
             if (nowNative !== native) {
                 native = nowNative
@@ -110,6 +113,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
             releaseLinks()
             if (menu) tabManager.getActiveTabHandler()?.setBehindMenu(false)
             tabManager.isShown = false
+            host.rest(() => !status.running || tabManager.tabHandlers.every(({ isHome }) => isHome))
             setTimeout(tabManager.syncActive)
             stopWatching()
             note('left')

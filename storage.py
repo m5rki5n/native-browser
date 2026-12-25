@@ -61,6 +61,32 @@ class Storage:
                     found[value("appid")] = {"name": value("name"), "folder": str(library / "steamapps/common" / value("installdir")), "size": int(value("SizeOnDisk") or 0)}
         return found
 
+    def remembered(self, wanted):
+        """Steam's own logs still tell what a removed shortcut started."""
+        found = {}
+        for root in self.roots():
+            for log in sorted((root / "logs").glob("*.txt"), key=lambda path: path.stat().st_mtime):
+                try:
+                    if log.stat().st_size > 60_000_000:
+                        continue
+                    with log.open(errors="replace") as lines:
+                        for line in lines:
+                            if "/" not in line and "\\" not in line:
+                                continue
+                            for number in re.findall(r"(?<!\d)\d{9,10}(?!\d)", line):
+                                if number not in wanted:
+                                    continue
+                                if "native-browser/open-app" in line:
+                                    found[number] = "*"
+                                elif match := re.search(r"([^\"'/\\]+)[/\\]([^\"'/\\]+)\.(exe|sh|appimage|x86_64|desktop)\b", line, re.I):
+                                    folder, program = match[1], match[2]
+                                    if program.lower() not in ("proton", "reaper", "steam-launch-wrapper", "conhost", "explorer", "services", "iscriptevaluator", "wineboot", "steam", "start"):
+                                        plain = re.fullmatch(r"(?i)(game|launcher|launch|start|run|play|main|setup|bin|app|client)", program)
+                                        found.setdefault(number, folder if plain else program)
+                except OSError:
+                    pass
+        return found
+
     @staticmethod
     def hint(prefix):
         """Names a deleted game left in its prefix."""
@@ -88,6 +114,12 @@ class Storage:
                     game = games.get(path.name)
                     items.append({"id": path.name, "kind": kind, "path": str(path), "name": game["name"] if game else "", "installed": bool(game), "changed": int(path.stat().st_mtime),
                                   "hint": [] if game or kind == "shaders" else self.hint(path), "game": game["folder"] if game else ""})
+        # Shortcuts have large numbers that Steam makes up, and forgets together with the shortcut
+        lost = {item["id"] for item in items if not item["installed"] and int(item["id"]) > 0x7FFFFFFF}
+        names = self.remembered(lost) if lost else {}
+        for item in items:
+            item["shortcut"] = int(item["id"]) > 0x7FFFFFFF
+            item["was"] = names.get(item["id"], "")
         used = {str(Path(game["folder"])).lower() for game in games.values()}
         loose = []
         for library in self.libraries():
@@ -143,7 +175,7 @@ class Storage:
         if gone.exists():
             raise FileError("Some of it could not be deleted")
 
-    def programs(self, path, since=0):
+    def programs(self, path):
         """Windows and Linux programs below a folder, the likely game first."""
         top = self.files.folder(path)
         found, seen = [], 0
