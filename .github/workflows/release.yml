@@ -1,4 +1,4 @@
-# Pushing a tag such as v0.9.0 builds the plugin and publishes it. Installed copies then offer the update.
+# A new tag such as v0.9.0, pushed or made with a release on the website, builds the plugin and publishes it. Installed copies then offer the update.
 name: Release
 on:
   push:
@@ -20,6 +20,12 @@ jobs:
       - name: Check that the tag matches the version
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: ./package.sh .
-      - run: gh release create "$GITHUB_REF_NAME" Native-Browser-Decky-*.zip --title "Native Browser ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Publish, or add the zip to a release made on the website
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" Native-Browser-Decky-*.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" Native-Browser-Decky-*.zip --title "Native Browser ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

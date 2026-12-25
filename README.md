@@ -13,8 +13,8 @@ It is made on an AYN Odin 2 Mini with Armada OS. Other devices are untested.
 
 ## Release a new version
 
-Change `version` in `package.json`, commit, then push a tag with the same number, such as `v0.9.2`. GitHub builds and
-publishes it.
+Change `version` in `package.json`, commit, then publish a release on GitHub with a new tag of the same number, such as
+`v0.9.2`. GitHub builds the zip and adds it to the release after a minute or two.
 
 ## Credits
 
