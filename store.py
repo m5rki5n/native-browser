@@ -51,10 +51,14 @@ class Store:
                     break
         return max(found, key=lambda path: path.stat().st_mtime, default=None)
 
-    async def flatpak(self, *arguments, limit=120):
-        if not shutil.which("flatpak", path="/usr/bin:/bin:/usr/local/bin"):
+    def program(self):
+        path = shutil.which("flatpak", path="/usr/bin:/bin:/usr/local/bin")
+        if not path:
             raise StoreError("This system has no Flatpak")
-        process = await asyncio.create_subprocess_exec("flatpak", *arguments, env=self.environment, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        return path
+
+    async def flatpak(self, *arguments, limit=120):
+        process = await asyncio.create_subprocess_exec(self.program(), *arguments, env=self.environment, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             output, problem = await asyncio.wait_for(process.communicate(), limit)
         except asyncio.TimeoutError:
@@ -268,7 +272,7 @@ class Store:
         """Runs Flatpak on a terminal of its own, the only way it tells how far it is. Returns what went wrong, if anything."""
         if job["cancelled"]:
             return "Cancelled"
-        command = ["flatpak", *arguments]
+        command = [self.program(), *arguments]
         job["unit"] = ""
         if "--system" in arguments and await self.in_session():
             job["unit"] = f"native-browser-store-{os.getpid()}-{next(self.count)}.service"
