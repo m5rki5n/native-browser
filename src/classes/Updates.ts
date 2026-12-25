@@ -14,11 +14,17 @@ class Updates {
     problem = ''
     checking = false
     private told = ''
+    private last = 0
 
     start() {
         const first = setTimeout(() => void this.check(), 30000)
         const timer = setInterval(() => void this.check(), 12 * hours)
         return () => { clearTimeout(first); clearInterval(timer) }
+    }
+
+    /** For moments when somebody is looking, such as opening the browser */
+    checkSoon() {
+        return Date.now() - this.last > hours / 4 ? this.check() : Promise.resolve()
     }
 
     async check() {
@@ -28,7 +34,11 @@ class Updates {
             const response = await backendService.serverApi!.callPluginMethod<{}, any>('updates', {})
             const { result, error } = response.success ? response.result : { result: undefined, error: 'The plugin did not answer' }
             this.problem = error ?? ''
-            if (!result) return
+            if (!result) {
+                note(`update check: ${this.problem}`)
+                return
+            }
+            this.last = Date.now()
             this.version = result.version
             this.repository = result.repository
             this.update = result.update ?? undefined

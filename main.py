@@ -267,7 +267,7 @@ class Plugin:
             return {"result": await updates.check()}
         except Exception as error:
             logger.info("Update check: %s", error)
-            return {"error": "Could not reach GitHub"}
+            return {"error": f"Could not check GitHub: {type(error).__name__}"}
 
     async def connection(self):
         while bridge is None:

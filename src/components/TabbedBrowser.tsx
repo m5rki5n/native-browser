@@ -5,6 +5,7 @@ import { note, watchForStalls } from '../lib/diagnostics'
 import { status } from '../pluginState'
 import { keepCursorVisible } from '../classes/Pointer'
 import { host } from '../classes/Host'
+import { updates } from '../classes/Updates'
 import { setFullscreen } from '../lib/fullscreen'
 import { hideTabLabel } from '../lib/tabLabel'
 import { SteamSpinner } from "decky-frontend-lib"
@@ -58,6 +59,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
         rerenderBrowser = () => setUpdate(state => !state)
         tabManager.isShown = true
         tabManager.syncActive()
+        void updates.checkSoon()
         // Steam blurs only its own store page behind menus, so do the same for the tab on screen
         let menu = 0
         const restoreCursor = keepCursorVisible()
