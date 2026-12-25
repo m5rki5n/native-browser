@@ -32,6 +32,9 @@ interface Settings {
     pointerSpeed?: number
     recent?: { url: string, title: string, icon?: string }[]
     shortcuts?: { url: string, title: string, icon?: string }[]
+    /** Folders with a button at the top of the file manager */
+    pinnedFolders?: string[]
+    fileSort?: { by: 'auto' | 'name' | 'date' | 'size' | 'type', reverse: boolean }
     /** Apps to open kinds of links and files in without asking */
     openWith?: { [kind: string]: { id: string, name: string } }
     /** Shortcuts that only exist while an app runs */

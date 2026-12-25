@@ -40,6 +40,8 @@ export default class BrowserTabHandler {
     onHomeChange?: () => void
     /** The folder shown in place of the home page, '' for Downloads */
     filesFolder?: string
+    /** Goes up when the files should start over at another folder */
+    filesVisit = 0
     loading = false
     closing = false
     onFilesChange?: () => void

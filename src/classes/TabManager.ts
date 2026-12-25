@@ -65,7 +65,7 @@ export class TabManager {
         })().catch(e => note(`tab setup: ${e}`))
         this.showLabel()
         if (home) {
-            tabHandler.onSetTitle('Home')
+            tabHandler.onSetTitle(filesFolder !== undefined ? 'Files' : 'Home')
             tabHandler.showPageLayer(false)
         } else {
             await tabHandler.ready
@@ -95,7 +95,7 @@ export class TabManager {
         const count = this.tabHandlers.length
         const tab = this.getActiveTabHandler()
         if (!tab || count < 2 || !status.noTabBar || !this.isShown) return
-        const title = tab.isHome ? 'Home' : /^(data|about):/.test(tab.title) ? tab.page.host || 'New tab' : tab.title
+        const title = tab.isHome ? tab.filesFolder !== undefined ? 'Files' : 'Home' : /^(data|about):/.test(tab.title) ? tab.page.host || 'New tab' : tab.title
         showTabLabel(this.windowRouter?.BrowserWindow, title, `${this.getActiveTabIndex() + 1} of ${count}`)
     }
 
@@ -289,15 +289,18 @@ export class TabManager {
         showLoading(this.windowRouter?.BrowserWindow, !!tab?.loading && !tab.isHome)
     }
 
-    /** The files in Downloads or elsewhere, on a home page */
-    showFiles() {
-        const tab = this.getActiveTabHandler()
-        if (tab.isHome) {
-            tab.filesFolder = ''
-            tab.onFilesChange?.()
-            return
+    /** The files in Downloads or elsewhere, in a tab of their own. There is only one of those. */
+    showFiles(folder?: string) {
+        const tab = this.tabHandlers.find(tab => tab.isHome && tab.filesFolder !== undefined)
+        if (!tab) return void this.createTab(homeToken, undefined, this.activeTab, folder ?? '')
+        if (folder !== undefined) {
+            tab.filesFolder = folder
+            tab.filesVisit++
         }
-        void this.createTab(homeToken, undefined, tab.id, '')
+        if (tab.id === this.activeTab) return tab.onFilesChange?.()
+        tab.openerId = this.activeTab
+        this.setActiveTabById(tab.id)
+        this.showLabel()
     }
 
     private rememberIcon(site: string, icon: string) {

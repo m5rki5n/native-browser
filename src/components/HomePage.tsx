@@ -70,12 +70,8 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
 
     useEffect(() => note('home shown'), [])
     const page = useRef<HTMLDivElement>(null)
-    const showFiles = (folder?: string) => {
-        tabHandler.filesFolder = folder
-        redraw()
-        // Back to where the files were opened from
-        if (folder === undefined) setTimeout(() => focusElement(page.current?.querySelector<HTMLElement>('.nb-downloads button')), 30)
-    }
+    // Back to where the files were opened from
+    const selectFiles = () => setTimeout(() => focusElement(tabManager.windowRouter?.BrowserWindow?.document?.querySelector('.nb-home .nb-downloads button') as HTMLElement | null), 60)
     const editShortcut = (url?: string) => showModal(
         <ShortcutModal tabManager={tabManager} shortcut={shortcuts.list.find(item => item.url === url)} onDone={redraw} />)
 
@@ -94,9 +90,11 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
                 .nb-name, .nb-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
                 .nb-detail { font-size: 12px; opacity: .65; }
                 .nb-more { opacity: .75; }
-                .nb-places { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+                .nb-places { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
                 .nb-places button { width: auto !important; min-width: 0 !important; padding: 8px 18px !important; }
                 .nb-places .nb-current:not(.gpfocus) { box-shadow: inset 0 -3px #1a9fff; }
+                .nb-places svg { font-size: 12px; vertical-align: -1px; }
+                .nb-file.nb-chosen:not(.gpfocus) { background: #1a9fff33; }
                 .nb-free { margin-left: auto; font-size: 12px; opacity: .65; }
                 .nb-title.nb-path { text-transform: none; letter-spacing: 0; }
                 .nb-files { display: flex; flex-direction: column; gap: 2px; }
@@ -108,11 +106,17 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
             `}</style>
     if (tabHandler.filesFolder !== undefined) return <>
         {look}
-        <FilesPage tabManager={tabManager} tabHandler={tabHandler} footer={footer} start={tabHandler.filesFolder} key='files'
+        <FilesPage tabManager={tabManager} tabHandler={tabHandler} footer={footer} start={tabHandler.filesFolder} key={`files ${tabHandler.filesVisit}`}
             onFolder={folder => { tabHandler.filesFolder = folder }} onLeave={() => {
                 // Opened from a page: go back to it
-                if (tabManager.tabHandlers.some(({ id }) => id === tabHandler.openerId)) tabManager.closeTab(tabHandler.id)
-                else showFiles(undefined)
+                if (tabManager.tabHandlers.some(({ id }) => id === tabHandler.openerId)) {
+                    void tabManager.closeTab(tabHandler.id).then(() => { if (tabManager.getActiveTabHandler()?.isHome) selectFiles() })
+                    return
+                }
+                tabHandler.filesFolder = undefined
+                tabHandler.onSetTitle('Home')
+                redraw()
+                selectFiles()
             }} />
     </>
 
@@ -160,8 +164,8 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
             </Section>}
             <Section title='Files'>
                 <Focusable className='nb-grid nb-downloads'>
-                    <Card title='Downloads' icon={<FaDownload />} onClick={() => showFiles('')} />
-                    <Card title='All Files' icon={<FaFolderOpen />} onClick={() => showFiles('~')} />
+                    <Card title='Downloads' icon={<FaDownload />} onClick={() => tabManager.showFiles('')} />
+                    <Card title='All Files' icon={<FaFolderOpen />} onClick={() => tabManager.showFiles('~')} />
                 </Focusable>
             </Section>
             {active.length > 0 && <Section title='Downloading'>
