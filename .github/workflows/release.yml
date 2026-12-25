@@ -1,31 +1,45 @@
-# A new tag such as v0.9.0, pushed or made with a release on the website, builds the plugin and publishes it. Installed copies then offer the update.
+# Publishes a release whenever main has a version in package.json that was not released yet.
+# Installed copies then offer the update.
 name: Release
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency: release
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Is this version new?
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          released=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$version" <<< "$released"; then echo "v$version is already released"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
       - uses: pnpm/action-setup@v4
+        if: steps.version.outputs.new
         with:
           version: 9
       - uses: actions/setup-node@v4
+        if: steps.version.outputs.new
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
-      - name: Check that the tag matches the version
-        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - run: ./package.sh .
-      - name: Publish, or add the zip to a release made on the website
+      - name: Build
+        if: steps.version.outputs.new
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" Native-Browser-Decky-*.zip --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" Native-Browser-Decky-*.zip --title "Native Browser ${GITHUB_REF_NAME#v}" --generate-notes
-          fi
+          pnpm install --frozen-lockfile
+          ./package.sh .
+      - name: Publish
+        if: steps.version.outputs.new
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git log -1 --format=%B > /tmp/notes
+          gh release create "v$VERSION" "Native-Browser-Decky-$VERSION.zip" --target "$GITHUB_SHA" --title "Native Browser $VERSION" --notes-file /tmp/notes
