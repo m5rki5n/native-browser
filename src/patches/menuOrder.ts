@@ -52,6 +52,12 @@ const rendersNothing = (e: any) => e == null || typeof e === "boolean";
 function group(key: string, entries: any[], followers: any[]) {
   const keepVisible = (el: HTMLElement | null) => {
     if (!el) return;
+    // Steam slides the menu's direct children aside when it narrows the menu to icons. A box that takes no space cannot
+    // pass that on by itself, so what is inside takes over its movement.
+    for (const child of Array.from(el.children) as HTMLElement[]) {
+      child.style.transform = "inherit";
+      child.style.transition = "none";
+    }
     // Each entry renders one element; the followers come after them
     for (const child of Array.from(el.children).slice(0, entries.length)) {
       for (const item of Array.from(child.querySelectorAll<HTMLElement>("[role=menuitem]"))) {

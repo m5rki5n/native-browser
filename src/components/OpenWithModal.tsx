@@ -47,7 +47,9 @@ const OpenWithModal: VFC<OpenWithProps> = ({ target, file, from, choices: { kind
                 {shown.map(app => <DialogButton key={app.id} style={{ flex: 'none' }} onClick={() => choose(app)}>{app.name}</DialogButton>)}
                 {!all && !!others.length && <DialogButton style={{ flex: 'none', opacity: .8 }} onClick={() => setAll(true)}>Other Apps…</DialogButton>}
             </Focusable>
-            <ToggleField label={`Always use the app I choose for ${kindName(kind)}`} checked={always} onChange={setAlways} bottomSeparator='none' />
+            <div style={{ margin: '16px 0' }}>
+                <ToggleField label={`Always use the app I choose for ${kindName(kind)}`} checked={always} onChange={setAlways} bottomSeparator='none' />
+            </div>
             <DialogButton onClick={closeModal}>Cancel</DialogButton>
         </ModalRoot>
     )

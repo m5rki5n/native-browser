@@ -2,6 +2,12 @@
 
 An unofficial browser for Steam's Gaming Mode that runs inside Steam's own interface and web engine.
 
+## Built by AI
+
+This plugin was built by AI. All changes to the projects below and all new code were written by Claude, an AI model by
+Anthropic, from the requests of [m5rki5n](https://github.com/m5rki5n), who tests it on a real device. No person has
+reviewed all of the code, so use it at your own risk. The original projects are the work of their own authors.
+
 ## Install
 
 1. Download `Native-Browser-Decky-….zip` from the [latest release](https://github.com/m5rki5n/native-browser/releases/latest).
@@ -18,7 +24,7 @@ Change `version` in `package.json`, commit, then publish a release on GitHub wit
 
 ## Credits
 
-It combines two projects:
+This is an unofficial, modified version (a fork) of Web Browser, changed since December 2026. It combines two projects:
 
 - [Web Browser](https://github.com/jessebofill/DeckWebBrowser) by Jesse Bofill (GPL-3.0), with the fixes for newer
   Steam clients from pull request 41. This provides the tabs, favorites, Steam menu entry and Steam integration.
