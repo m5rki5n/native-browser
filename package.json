@@ -1,6 +1,6 @@
 {
     "name": "native-browser",
-    "version": "0.9.3",
+    "version": "0.9.4",
     "updates": "m5rki5n/native-browser",
     "description": "Steam's own browser with a controller pointer, a home page, uBlock Origin's filter lists and downloads.",
     "scripts": {

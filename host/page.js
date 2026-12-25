@@ -19,6 +19,24 @@
     return element.isContentEditable || element.tagName === 'TEXTAREA' ||
       (element.tagName === 'INPUT' && !plain.has(element.type));
   }
+  // Before every letter, Steam's keyboard takes the focus away from the whole page and gives it right back. Some sites,
+  // such as DuckDuckGo's results, leave their search box when that happens, and Steam then closes the keyboard. So sites do
+  // not hear about it while a text field is in use. Going to another part of the page is something else: by then the field
+  // is no longer the active element.
+  const away = new Set();
+  const shield = (event) => {
+    if (!event.isTrusted || event.relatedTarget) return;
+    const target = event.target === window ? window : event.composedPath()[0];
+    const field = deepActive();
+    if (!editable(field) || (target !== window && target !== field)) { if (target === window) away.clear(); return; }
+    const leaving = event.type === 'blur' || event.type === 'focusout';
+    const pair = target === window ? 'window' : event.type === 'blur' || event.type === 'focus' ? 'field' : 'bubbling';
+    if (leaving ? document.hasFocus() : !away.delete(pair)) return;
+    if (leaving) away.add(pair);
+    event.stopImmediatePropagation();
+  };
+  for (const type of ['blur', 'focusout', 'focus', 'focusin']) addEventListener(type, shield, true);
+
   // Only a real tap or click opens the keyboard. Pages that focus a field on their own do not.
   addEventListener('click', (event) => {
     if (!event.isTrusted) return;
