@@ -10,6 +10,8 @@ import { DownloadRow, size } from './DownloadRow'
 import { focusElement } from '../lib/focus'
 import { useMenuHold } from '../lib/menuHold'
 import { addToSteam } from './AddToSteamModal'
+import { pack, unpack } from './ArchiveModals'
+import { addFolderToSteam, installGame } from './InstallGame'
 import { openInApp } from './OpenWithModal'
 import { toaster } from '../lib/toaster'
 
@@ -129,6 +131,7 @@ const FileMenu: VFC<FileMenuProps> = ({ folder, entry, open, run, toggleHidden, 
                 {!!paths.length && <>
                     <MenuItem onClick={() => { clipboard = { paths, copy: false }; done(Promise.resolve()) }}>Cut</MenuItem>
                     <MenuItem onClick={() => { clipboard = { paths, copy: true }; done(Promise.resolve()) }}>Copy</MenuItem>
+                    <MenuItem onClick={() => pack(paths, () => select(undefined))}>Compress</MenuItem>
                     <MenuItem onClick={() => done(each(paths, path => files.call('remove', { path })), 'Moved to Trash')}>Delete</MenuItem>
                     {/* @ts-ignore */}
                     <MenuItem className={gamepadContextMenuClasses.Destructive} onClick={() => showModal(
@@ -147,11 +150,14 @@ const FileMenu: VFC<FileMenuProps> = ({ folder, entry, open, run, toggleHidden, 
             {entry && (entry.folder || entry.opens) && <MenuItem onClick={open}>Open</MenuItem>}
             {entry?.edits && <MenuItem onClick={() => void tabManager.openTool('edit', path!)}>Edit</MenuItem>}
             {entry && !entry.folder && <MenuItem onClick={() => void openInApp(path!, { file: true })}>Open With…</MenuItem>}
-            {entry?.archive && <MenuItem onClick={() => void unpacking.start(path!)}>Unpack Here</MenuItem>}
+            {entry?.archive && <MenuItem onClick={() => void unpack(path!)}>Unpack Here</MenuItem>}
             {entry?.runs && <MenuItem onClick={() => void addToSteam(path!)}>Add to Steam</MenuItem>}
+            {entry?.runs && /\.exe$/i.test(entry.name) && <MenuItem onClick={() => void installGame(path!)}>Run as Installer</MenuItem>}
+            {entry?.folder && <MenuItem onClick={() => void addFolderToSteam(path!)}>Add Game to Steam</MenuItem>}
             {entry && <MenuItem onClick={() => showModal(<NameModal title='Rename' name={entry.name} onSave={name => run(files.call('rename', { path, name }))} />)}>Rename</MenuItem>}
             {entry && <MenuItem onClick={() => { clipboard = { paths: [path!], copy: false }; run(Promise.resolve()) }}>Cut</MenuItem>}
             {entry && <MenuItem onClick={() => { clipboard = { paths: [path!], copy: true }; run(Promise.resolve()) }}>Copy</MenuItem>}
+            {entry && !entry.archive && <MenuItem onClick={() => pack([path!])}>Compress</MenuItem>}
             {entry && <MenuItem onClick={() => select([entry.name])}>Select</MenuItem>}
             {canPin && <MenuItem onClick={() => { pin(canPin); redraw() }}>{pinned().includes(canPin) ? 'Unpin from Top' : entry ? 'Pin to Top' : 'Pin This Folder to Top'}</MenuItem>}
             {entry && separator}
@@ -240,7 +246,7 @@ export const FilesPage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHand
         toggleHidden={() => { setHidden(!hidden); void load(at.current, !hidden) }} />)
 
     // Up through the folders, and out from the top
-    const up = () => chosen ? setChosen(undefined) : listing?.parent ? void load(listing.parent) : onLeave()
+    const up = () => chosen ? setChosen(undefined) : listing?.parent && listing.path !== tabHandler.filesTop ? void load(listing.parent) : onLeave()
     // B comes here even when Steam has selected something in its top bar
     useEffect(() => { tabHandler.homeBack = up; return () => { tabHandler.homeBack = undefined } })
 

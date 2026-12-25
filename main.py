@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 
 import aiohttp
@@ -16,6 +17,7 @@ sys.path.insert(0, decky_plugin.DECKY_PLUGIN_DIR)
 from apps import AppError, Apps  # noqa: E402
 from files import FileError, Files  # noqa: E402
 from mouse import Mouse  # noqa: E402
+from storage import Storage  # noqa: E402
 from tools import ToolError, Tools  # noqa: E402
 from updates import Updates  # noqa: E402
 from watch import Watch  # noqa: E402
@@ -40,7 +42,8 @@ def clean_environment():
             if key not in {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD"}}
 
 
-files = Files(getattr(decky_plugin, "DECKY_USER_HOME", None) or Path.home(), clean_environment())
+files = Files(getattr(decky_plugin, "DECKY_USER_HOME", None) or Path.home(), clean_environment(), runtime_directory)
+storage = Storage(files)
 
 apps = Apps(files.home, clean_environment())
 updates = Updates(plugin_directory)
@@ -249,7 +252,7 @@ class Plugin:
         logger.info("interface: %s", str(text)[:1000])
 
     async def files(self, action: str, arguments: dict):
-        actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch", "create_text"}
+        actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch", "create_text", "compress"}
         if action not in actions:
             return {"error": "Unknown action"}
         try:
@@ -264,6 +267,18 @@ class Plugin:
             return {"error": "You do not have permission to do that"}
         except OSError as error:
             return {"error": error.strerror or str(error)}
+
+    async def storage(self, action: str, arguments: dict):
+        if action not in {"overview", "size", "inside", "remove", "programs", "installed"}:
+            return {"error": "Unknown action"}
+        try:
+            return {"result": await asyncio.get_running_loop().run_in_executor(None, lambda: getattr(storage, action)(**arguments))}
+        except FileError as error:
+            return {"error": str(error)}
+        except PermissionError:
+            return {"error": "You do not have permission to do that"}
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {"error": getattr(error, "strerror", None) or str(error)}
 
     async def apps(self, action: str, arguments: dict):
         try:

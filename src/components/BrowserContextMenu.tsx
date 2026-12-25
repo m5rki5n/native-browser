@@ -194,7 +194,7 @@ export const BrowserContextMenu: VFC<BrowserContextMenuProps> = ({ menu, tabMana
             <MenuItem onClick={() => tabManager.showFiles()}>
                 Downloads and Files
             </MenuItem>
-            <MenuItem onClick={() => tabManager.showApps()}>
+            <MenuItem onClick={() => tabManager.showTool('apps')}>
                 Apps
             </MenuItem>
             <MenuItem onClick={() => void openPasswords()}>

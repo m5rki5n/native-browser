@@ -30,6 +30,10 @@ EDITS = {".txt", ".md", ".log", ".ini", ".cfg", ".conf", ".config", ".json", ".j
 RUNS = {".exe", ".sh", ".appimage", ".desktop", ".x86_64", ".x86", ".aarch64", ".arm64", ".run"}
 
 
+PASSWORD = "It has a password"
+STORED = {".zip", ".7z", ".rar", ".gz", ".xz", ".zst", ".bz2", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mkv", ".webm", ".mp3", ".ogg", ".opus", ".flac", ".m4a", ".apk", ".pak"}
+
+
 class Watched(io.BufferedReader):
     """A file that can say how far it was read, and that can be told to stop."""
 
@@ -48,7 +52,8 @@ class FileError(Exception):
 
 
 class Files:
-    def __init__(self, home, environment=None):
+    def __init__(self, home, environment=None, seven=None):
+        self.seven = seven
         self.home = Path(home).resolve()
         self.trash = self.home / ".local/share/Trash"
         self.environment = environment
@@ -185,17 +190,30 @@ class Files:
             info.unlink(missing_ok=True)
             raise
 
-    def run(self, command, unavailable=None):
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env={**(self.environment or os.environ), "LC_ALL": "C.UTF-8"})
+    def run(self, command, unavailable=None, secret=None, folder=None):
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.PIPE if secret else subprocess.DEVNULL, cwd=folder, env={**(self.environment or os.environ), "LC_ALL": "C.UTF-8"})
         self.job["stop"] = process.kill
         if self.job["stopped"]:
             process.kill()
         problem = []
         listen = threading.Thread(target=lambda: problem.append(process.stderr.read()), daemon=True)
         listen.start()
-        for line in process.stdout:
-            if line.strip().isdigit():
-                self.job["done"] = int(line)
+        if secret:
+            # Not on the command line, where every other program could read it
+            try:
+                process.stdin.write(secret)
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            told = b""
+            while part := process.stdout.read1(4096):
+                told = (told + part)[-4096:]
+                if percent := re.findall(rb"(\d{1,3})%", part):
+                    self.job["done"] = self.job["total"] * min(100, int(percent[-1])) // 100
+        else:
+            for line in process.stdout:
+                if line.strip().isdigit():
+                    self.job["done"] = int(line)
         process.wait()
         listen.join()
         if self.job["stopped"]:
@@ -203,8 +221,76 @@ class Files:
         if process.returncode == unavailable:
             return False
         if process.returncode:
-            raise FileError(problem[0].decode(errors="replace").strip()[-200:] or "The archive is damaged")
+            said = problem[0].decode(errors="replace").strip()
+            if secret and re.search(r"wrong password|encrypted (archive|file)", said, re.I):
+                raise FileError("That password is wrong")
+            raise FileError(said[-200:] or "The archive is damaged")
         return True
+
+    def seven_zip(self):
+        done = subprocess.run(["/bin/bash", str(Path(__file__).resolve().parent / "seven.sh"), str(self.seven)], capture_output=True, stdin=subprocess.DEVNULL, env=self.environment, timeout=400)
+        if done.returncode:
+            raise FileError("Could not download 7-Zip, which opens archives with a password. Check the connection")
+        return done.stdout.decode().strip()
+
+    @staticmethod
+    def secret(password, times=1):
+        if not password or "\n" in password or "\r" in password or len(password) > 500:
+            raise FileError("That password cannot be used")
+        return (password + "\n").encode() * times
+
+    def compress(self, paths, name, password=None):
+        """Packs files and folders that are next to each other. With a password it becomes a 7z file, because those of zip files are weak."""
+        sources = [self.changeable(path) for path in paths]
+        if not sources or any(source.parent != sources[0].parent for source in sources):
+            raise FileError("Choose files that are in the same folder")
+        folder = sources[0].parent
+        name = self.name(name)
+        if not self.lock.acquire(blocking=False):
+            raise FileError("Wait until the other archive is done")
+        unfinished = None
+        try:
+            self.job = {"name": name, "done": 0, "total": 1, "file": None, "stop": lambda: None, "stopped": False, "started": time.monotonic()}
+            items = []
+            for source in sources:
+                if source.is_symlink():
+                    continue
+                if source.is_file():
+                    items.append(source)
+                for place, folders, names in os.walk(source) if source.is_dir() else ():
+                    folders.sort()
+                    items.append(Path(place))
+                    items += [item for item in (Path(place) / name for name in sorted(names)) if item.is_file() and not item.is_symlink()]
+            self.job["total"] = sum(item.stat().st_size for item in items if item.is_file()) or 1
+            target = self.free_name(folder, name + (".7z" if password else ".zip"))
+            unfinished = folder / f".{secrets.token_hex(6)}.part"
+            if password:
+                self.run([self.seven_zip(), "a", "-t7z", "-mhe=on", "-p", "-bsp1", "-bso0", "-snl-", str(unfinished), "--", *(source.name for source in sources if not source.is_symlink())],
+                         secret=self.secret(password, 2), folder=folder)
+                if not unfinished.exists() and Path(f"{unfinished}.7z").exists():
+                    Path(f"{unfinished}.7z").rename(unfinished)
+            else:
+                with zipfile.ZipFile(unfinished, "w", strict_timestamps=False) as archive:
+                    for item in items:
+                        inside = zipfile.ZipInfo.from_file(item, item.relative_to(folder), strict_timestamps=False)
+                        if inside.is_dir():
+                            archive.writestr(inside, b"")
+                            continue
+                        inside.compress_type = zipfile.ZIP_STORED if item.suffix.lower() in STORED else zipfile.ZIP_DEFLATED
+                        with item.open("rb") as file, archive.open(inside, "w", force_zip64=True) as output:
+                            while part := file.read(1 << 20):
+                                if self.job["stopped"]:
+                                    raise FileError("Cancelled")
+                                output.write(part)
+                                self.job["done"] += len(part)
+            unfinished.rename(target)
+            return target.name
+        finally:
+            for rest in (unfinished, unfinished and Path(f"{unfinished}.7z")):
+                if rest:
+                    rest.unlink(missing_ok=True)
+            self.job = None
+            self.lock.release()
 
     def progress(self):
         """How far unpacking is, in bytes of the archive. Nothing if nothing is being unpacked."""
@@ -259,13 +345,13 @@ class Files:
         self.job["total"] = sum(part.stat().st_size for part in parts)
         return self.run([python, "-I", str(script), str(target), *map(str, parts)], unavailable=3)
 
-    def extract(self, path):
+    def extract(self, path, password=None):
         if not self.lock.acquire(blocking=False):
             raise FileError("Wait until the other archive is unpacked")
         try:
             source = self.existing(path)
             self.job = {"name": source.name, "done": 0, "total": source.stat().st_size, "file": None, "stop": lambda: None, "stopped": False, "started": time.monotonic()}
-            return self.extract_now(source)
+            return self.extract_now(source, password)
         finally:
             if self.job and self.job["file"]:
                 self.job["file"].close()
@@ -276,7 +362,16 @@ class Files:
         self.job["file"] = Watched(source)
         return self.job["file"]
 
-    def extract_now(self, source):
+    @staticmethod
+    def drop_links(folder):
+        """Links in a download that lead out of its folder have no place there."""
+        for place, folders, names in os.walk(folder):
+            for name in (*folders, *names):
+                item = Path(place) / name
+                if item.is_symlink() and folder.resolve() not in item.resolve().parents:
+                    item.unlink()
+
+    def extract_now(self, source, password=None):
         suffix = next((end for end in ARCHIVES if source.name.lower().endswith(end)), None)
         if not suffix:
             raise FileError("This is not an archive")
@@ -284,7 +379,12 @@ class Files:
         target = self.free_name(source.parent, name or "Archive")
         target.mkdir()
         try:
-            if suffix == ".zip":
+            if password:
+                parts = self.parts(source)
+                self.job["total"] = sum(part.stat().st_size for part in parts)
+                self.run([self.seven_zip(), "x", "-y", "-bsp1", "-bso0", f"-o{target}", "--", str(parts[0])], secret=self.secret(password))
+                self.drop_links(target)
+            elif suffix == ".zip":
                 with zipfile.ZipFile(self.watched(source)) as archive:
                     archive.extractall(target)
             elif suffix.startswith((".tar", ".t")) and suffix != ".tar.zst" and hasattr(tarfile, "data_filter"):
@@ -297,13 +397,12 @@ class Files:
                 self.run([tool, "-xf", str(source), "-C", str(target)])
             else:
                 raise FileError(f"This system cannot unpack {suffix} files")
-        except FileError:
-            shutil.rmtree(target, ignore_errors=True)
-            raise
         except Exception as error:
             shutil.rmtree(target, ignore_errors=True)
-            if "password" in str(error):
-                raise FileError("It has a password, and the browser cannot unpack those") from error
+            if not password and re.search(r"password|encrypt", str(error), re.I):
+                raise FileError(PASSWORD) from error
+            if isinstance(error, FileError):
+                raise
             raise FileError(f"Could not unpack it: {error}") from error
         return target.name
 

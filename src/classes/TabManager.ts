@@ -294,9 +294,17 @@ export class TabManager {
     /** The files in Downloads or elsewhere, in a tab of their own. There is only one of those. */
     showFiles(folder?: string) {
         const tab = this.tabHandlers.find(tab => tab.isHome && tab.filesFolder !== undefined)
-        if (!tab) return void this.createTab(homeToken, undefined, this.activeTab, folder ?? '')
+        const top = folder?.startsWith('/') ? folder : undefined
+        if (!tab) {
+            void this.createTab(homeToken, undefined, this.activeTab, folder ?? '')
+            // Without a page to fade, the tab is there already
+            const made = this.tabHandlers.find(tab => tab.isHome && tab.filesFolder !== undefined)
+            if (made) made.filesTop = top
+            return
+        }
         if (folder !== undefined) {
             tab.filesFolder = folder
+            tab.filesTop = top
             tab.filesVisit++
         }
         if (tab.id === this.activeTab) return tab.onFilesChange?.()
@@ -305,10 +313,13 @@ export class TabManager {
         this.showLabel()
     }
 
-    /** The apps on this device, in a tab of their own */
-    showApps() {
-        const tab = this.tabHandlers.find(tab => tab.isHome && tab.tool === 'apps')
-        if (!tab) return void this.createTab(homeToken, undefined, this.activeTab, undefined, undefined, 'apps')
+    /** The apps on this device or what fills it, in a tab of its own */
+    showTool(tool: NonNullable<BrowserTabHandler['tool']>) {
+        const tab = this.tabHandlers.find(tab => tab.isHome && tab.tool === tool)
+        if (!tab) {
+            void this.createTab(homeToken, undefined, this.activeTab, undefined, undefined, tool)
+            return
+        }
         if (tab.id === this.activeTab) return
         tab.openerId = this.activeTab
         this.setActiveTabById(tab.id)

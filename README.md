@@ -33,6 +33,9 @@ This is an unofficial, modified version (a fork) of Web Browser, changed since D
 Opening links in desktop apps follows the method of [Desktop Apps](https://github.com/allmazz/decky-desktop-apps) by
 Kirill Nikiforov (GPL-3.0).
 
+Archives with a password are opened by [7-Zip](https://github.com/ip7z/7zip) (LGPL with the unRAR restriction), which is
+downloaded from its official release when first needed.
+
 The terminal uses [xterm.js](https://github.com/xtermjs/xterm.js) (MIT, see `pages/LICENSE-xterm`).
 
 Ad blocking uses uBlock Origin's filter lists, see `host/filter-lists/NOTICE.md`. This is not the uBlock Origin

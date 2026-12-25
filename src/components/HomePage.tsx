@@ -1,6 +1,6 @@
 import { DialogButton, Focusable, Menu, MenuItem, TextField, gamepadContextMenuClasses, showContextMenu, showModal } from 'decky-frontend-lib'
 import { ReactNode, VFC, useEffect, useRef, useState } from 'react'
-import { FaDownload, FaFolderOpen, FaKey, FaPlus, FaShoppingBag, FaTerminal, FaThLarge } from 'react-icons/fa'
+import { FaDownload, FaFolderOpen, FaHdd, FaKey, FaPlus, FaShoppingBag, FaTerminal, FaThLarge } from 'react-icons/fa'
 import BrowserTabHandler from '../classes/BrowserTabHandler'
 import { TabManager } from '../classes/TabManager'
 import { favoritesManager } from '../classes/FavoritesManager'
@@ -14,6 +14,7 @@ import { AppsPage } from './AppsPage'
 import { openAppStore, openPasswords } from './Passwords'
 import { DownloadRow } from './DownloadRow'
 import { FilesPage } from './FilesPage'
+import { StoragePage } from './StoragePage'
 import { ShortcutModal } from './ShortcutModal'
 import { SiteIcon, hostName } from './SiteIcon'
 
@@ -118,6 +119,7 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
         redraw()
         selectFiles()
     }
+    if (tabHandler.tool === 'storage') return <>{look}<StoragePage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.tool === 'apps') return <>{look}<AppsPage tabHandler={tabHandler} footer={footer} onLeave={leave} /></>
     if (tabHandler.filesFolder !== undefined) return <>
         {look}
@@ -171,10 +173,11 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
                 <Focusable className='nb-grid nb-downloads'>
                     <Card title='Downloads' icon={<FaDownload />} onClick={() => tabManager.showFiles('')} />
                     <Card title='All Files' icon={<FaFolderOpen />} onClick={() => tabManager.showFiles('~')} />
-                    <Card title='Apps' icon={<FaThLarge />} onClick={() => tabManager.showApps()} />
+                    <Card title='Apps' icon={<FaThLarge />} onClick={() => tabManager.showTool('apps')} />
                     <Card title='App Store' icon={<FaShoppingBag />} onClick={() => void openAppStore()} />
                     <Card title='Passwords' icon={<FaKey />} onClick={() => void openPasswords()} />
                     <Card title='Terminal' icon={<FaTerminal />} onClick={() => void tabManager.openTool('terminal')} />
+                    <Card title='Storage' icon={<FaHdd />} onClick={() => tabManager.showTool('storage')} />
                 </Focusable>
             </Section>
             {active.length > 0 && <Section title='Downloading'>
