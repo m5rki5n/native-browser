@@ -40,6 +40,7 @@ let travelled = 0;
 let scrolling = 0;
 let wheel = false;
 let turned = 0;
+let notch = 100;
 let last = 0;
 let timer;
 
@@ -84,11 +85,11 @@ function step() {
   const [x, y] = smooth;
   setScroll(Math.round(curve(0, axes[3])[1] * 50) / 50);
   if (wheel && system && scrolling) {
-    // Whole notches, like any ordinary mouse
-    turned += scrolling * elapsed * 0.02;
+    // Whole notches, like any ordinary mouse. The browser turns them into an even movement.
+    turned += scrolling * 1.9 * elapsed / notch;
     const notches = Math.trunc(turned);
     turned -= notches;
-    if (notches) mouse([2, 11, -notches * 120], [2, 8, -notches]);
+    if (notches) { mouse([2, 11, -notches * 120], [2, 8, -notches]); say({ t: 'turned' }); }
   }
   if (!x && !y) return;
   if (!travelled) say({ t: 'used' });
@@ -107,7 +108,8 @@ const actions = {
   away: ({ on }) => { away = on; if (on) stop(); controller.setEnabled(active && !away); },
   suspend: ({ on }) => { suspended = on; if (on) stop(); else setAxes(axes, fromController); },
   system: ({ on }) => { system = on; },
-  wheel: ({ on }) => { wheel = on; turned = 0; },
+  // The first notch comes soon, so that a short nudge does something
+  wheel: ({ on, size }) => { if (size) notch = size; if (on === wheel) return; wheel = on; turned = Math.sign(scrolling) * 0.7; },
   speed: ({ value }) => { speed = value; },
   press: ({ button, down }) => {
     mouse([1, keys[button], down ? 1 : 0]);

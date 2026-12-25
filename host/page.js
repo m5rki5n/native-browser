@@ -136,10 +136,19 @@
     for (const node of event.composedPath()) if (node instanceof ShadowRoot) wear(node);
   }, { capture: true, passive: true });
 
+  // Tells the helper that its wheel arrives, and how far one notch goes
+  let lastWheel = 0;
+  addEventListener('wheel', (event) => {
+    const now = performance.now();
+    if (!event.isTrusted || now - lastWheel < 400) return;
+    lastWheel = now;
+    post({ m: 'wheel', size: event.deltaMode ? 0 : Math.abs(event.deltaY) });
+  }, { capture: true, passive: true });
+
   // --- Scrolling -------------------------------------------------------------
   // Moving in step with the page's own frames is what makes it look smooth. Starts and stops softly.
   let mouseX, mouseY, reporting;
-  let wanted = 0, velocity = 0, lastFrame = 0, lastReal = 0, lastHeard = 0, scrollFrame, scroller, target, rest = 0, carries;
+  let wanted = 0, velocity = 0, lastFrame = 0, lastReal = 0, lastHeard = 0, scrollFrame, scroller, target, rest = 0, stuck = -9999;
   const canScroll = (element, down) => down ? element.scrollTop < element.scrollHeight - element.clientHeight - 1 : element.scrollTop > 0;
   function findScroller(down) {
     const x = mouseX ?? innerWidth / 2;
@@ -158,16 +167,16 @@
     return [document.scrollingElement, document.body].find((page) => page && canScroll(page, down));
   }
   function scrollStep(now) {
-    // A page that got stuck for a moment catches up to where it should be
-    // The frame's own time is the most even, but it is out of date after such a moment.
+    // The frame's own time is the most even
     const real = performance.now();
-    const late = real - lastReal > 34;
-    const elapsed = Math.min(160, Math.max(0, late ? real - lastReal : now - lastFrame));
-    lastFrame = late ? real : now;
+    const elapsed = Math.max(0, now - lastFrame);
+    // Stuck for a moment: the helper scrolls from here on
+    if (real - lastReal > 90) { stuck = real; halt(); return; }
+    lastFrame = now;
     lastReal = real;
-    if (now - lastHeard > 1500) wanted = 0;
+    if (now - lastHeard > 400) wanted = 0;
     velocity += (wanted - velocity) * (1 - Math.exp(-elapsed / (wanted ? 55 : 80)));
-    if (!wanted && Math.abs(velocity) < 0.03) { velocity = 0; if (scroller) scroller.scrollTo({ top: scroller.scrollTop, behavior: 'instant' }); scroller = undefined; scrollFrame = undefined; return; }
+    if (!wanted && Math.abs(velocity) < 0.03) { halt(); return; }
     scrollFrame = requestAnimationFrame(scrollStep);
     const amount = velocity * elapsed;
     if (!amount) return;
@@ -179,30 +188,29 @@
       if (whole) post({ m: 'scroll', d: whole });
       return;
     }
-    // Browsers round positions, so keep the exact one here unless the page moved itself. What the animation below did
-    // during a stall is kept.
+    // Browsers round positions, so keep the exact one here unless the page moved itself
     const at = scroller.scrollTop;
-    const ahead = (at - target) * Math.sign(amount);
-    if (Math.abs(at - target) > 400 || ahead < -2) target = at;
+    if (Math.abs(at - target) > 2) target = at;
     target += amount;
-    if ((at - target) * Math.sign(amount) > 0) target = at;
     scroller.scrollTo({ top: target, behavior: 'instant' });
-    // The page moves itself on every frame. If the next one is late because the page is loading, the browser's own
-    // animation carries on in the meantime, since it does not need the page for that.
-    if (carries === false) return;
-    const before = scroller.scrollTop;
-    scroller.scrollTo({ top: target + velocity * 1250, behavior: 'smooth' });
-    if (carries === undefined || Math.abs(scroller.scrollTop - before) > 100) {
-      // Without smooth scrolling in this browser, that jumps at once
-      carries = Math.abs(scroller.scrollTop - before) <= 100;
-      if (!carries) scroller.scrollTo({ top: target, behavior: 'instant' });
-    }
   }
-  function scroll(speed) {
-    lastHeard = performance.now();
+  function halt() {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = scroller = undefined;
+    wanted = velocity = 0;
+  }
+  // Long pieces of work on this page mean that more will follow
+  try { new PerformanceObserver((list) => { for (const { duration, startTime } of list.getEntries()) if (duration > 70) stuck = startTime + duration; }).observe({ type: 'longtask' }); } catch {}
+  /** Whether this page does it. It says no while it is loading or busy. */
+  function scroll(speed, leave) {
+    const now = performance.now();
+    if (leave) { halt(); return true; }
+    if (speed && (document.readyState !== 'complete' || now - stuck < 1500)) { halt(); return false; }
+    lastHeard = now;
     if (Math.sign(speed) !== Math.sign(wanted)) scroller = undefined;
     wanted = speed * 1.9;
-    if (scrollFrame === undefined && wanted) { lastFrame = lastReal = performance.now(); scrollFrame = requestAnimationFrame(scrollStep); }
+    if (scrollFrame === undefined && wanted) { lastFrame = lastReal = now; scrollFrame = requestAnimationFrame(scrollStep); }
+    return true;
   }
 
   // --- Switching tabs --------------------------------------------------------

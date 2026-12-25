@@ -390,6 +390,7 @@ class Tab {
         break;
       // Where the system cursor is. Movement without the stick is a real mouse or a finger.
       case 'at': if (main && pointer.system) { this.pointer = { x: message.x, y: message.y }; pointer.seen(); } break;
+      case 'wheel': pointer.felt(message.size); break;
       case 'touch': if (this.inUse) this.release(); break;
       case 'menu': if (activeTab === this.id) tell({ t: 'menu', id: this.id, menu: { ...message.menu, referrer: referrerFor(message.menu.from, message.menu.link, message.menu.policy || this.policy) } }); break;
       case 'scroll': if (main) void this.scroll(message.d); break;
@@ -440,31 +441,73 @@ class Tab {
     this.queue[name] = 0;
   }
 
-  // The page scrolls itself, in step with its own frames. It only needs to hear about changes, and that this still runs.
+  // A page that is at rest scrolls itself, in step with its own frames, which is the smoothest. One that is loading or busy
+  // cannot, so there the browser gets wheel events, which it follows without the page. Never both: they pull at each other.
   setScroll(speed) {
-    if (this.standingBack) { clearInterval(this.scrollTimer); clearInterval(this.wheelTimer); this.wheelTimer = undefined; return; }
+    if (this.standingBack) speed = 0;
+    const before = this.scrollSpeed;
     this.scrollSpeed = speed;
-    clearInterval(this.scrollTimer);
-    const send = () => void this.latest('scroll', () => this.askToScroll());
-    if (speed) this.scrollTimer = setInterval(send, 200);
-    send();
+    if (!speed) {
+      clearInterval(this.scrollTimer);
+      this.scrollTimer = undefined;
+      if (this.wheeling === 'mouse') {
+        this.wheeling = undefined;
+        wheelIfNeeded();
+        // Once the page has caught up, see whether it felt anything
+        void this.evaluate('0').then(() => setTimeout(() => pointer.wheelDoubt(), 500));
+      } else if (before && !this.wheeling) this.askToScroll();
+      return;
+    }
+    if (this.wheeling) { if (this.wheeling !== 'mouse') this.wheel(); return; }
+    this.scrollTimer ??= setInterval(() => this.askToScroll(), 60);
+    this.askToScroll();
   }
 
-  // A page that is loading or busy may take seconds to answer. Until it does, the browser scrolls it instead.
-  async askToScroll() {
-    const asked = this.mainContext !== undefined &&
-      this.connection.send('Runtime.evaluate', { expression: `sb.scroll(${this.scrollSpeed})`, contextId: this.mainContext }).then(({ exceptionDetails }) => !exceptionDetails, () => false);
-    const answered = asked && await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 120, false))]);
-    if (answered || !this.scrollSpeed) { clearInterval(this.wheelTimer); this.wheelTimer = undefined; return; }
+  askToScroll() {
+    if (this.scrollAsked) { this.scrollAsked = 2; return; }
+    if (this.mainContext === undefined) { this.takeOver(); return; }
+    this.scrollAsked = 1;
+    const late = this.scrollSpeed && setTimeout(() => this.takeOver(), 45);
+    this.connection.send('Runtime.evaluate', { expression: `sb.scroll(${this.scrollSpeed})`, contextId: this.mainContext, returnByValue: true })
+      .then(({ result, exceptionDetails }) => !exceptionDetails && result.value !== false, () => false).then((does) => {
+        clearTimeout(late);
+        const again = this.scrollAsked === 2;
+        this.scrollAsked = 0;
+        if (!does) this.takeOver();
+        else if (again && !this.wheeling) this.askToScroll();
+      });
+  }
+
+  takeOver() {
+    if (this.wheeling || !this.scrollSpeed) return;
+    this.wheeling = pointer.canWheel ? 'mouse' : 'events';
+    clearInterval(this.scrollTimer);
+    this.scrollTimer = undefined;
+    void this.evaluate('sb.scroll(0, true)').catch(() => {});
+    if (this.wheeling === 'mouse') wheelIfNeeded();
+    else this.wheel();
+  }
+
+  // Starts and stops as softly as the page does it
+  wheel() {
     if (this.wheelTimer) return;
     let last = performance.now();
+    let velocity = this.scrollSpeed * 0.8;
     this.wheelTimer = setInterval(() => {
       const now = performance.now();
-      if (this.scrollSpeed) void this.scroll(this.scrollSpeed * 1.9 * Math.min(50, now - last));
-      else { clearInterval(this.wheelTimer); this.wheelTimer = undefined; }
+      const elapsed = Math.min(50, now - last);
       last = now;
+      const wanted = this.scrollSpeed * 1.9;
+      velocity += (wanted - velocity) * (1 - Math.exp(-elapsed / (wanted ? 55 : 80)));
+      if (!wanted && Math.abs(velocity) < 0.03) {
+        clearInterval(this.wheelTimer);
+        this.wheelTimer = undefined;
+        this.wheeling = undefined;
+        this.scrolling = 0;
+        return;
+      }
+      void this.scroll(velocity * elapsed);
     }, 8);
-    if (asked) void asked.then((ok) => { if (ok) { clearInterval(this.wheelTimer); this.wheelTimer = undefined; } });
   }
 
   // While a menu is open the cursor is neither moved nor shown.
@@ -617,7 +660,7 @@ async function attach(id, targetId, url) {
 // A page left alone cannot scroll itself for us, so the virtual mouse turns its wheel
 function wheelIfNeeded() {
   const check = !!tabs.get(activeTab)?.standingBack;
-  pointer.send({ t: 'wheel', on: check });
+  pointer.wheel(check || tabs.get(activeTab)?.wheeling === 'mouse');
   tell({ t: 'watch', shown: !!activeTab, check });
 }
 

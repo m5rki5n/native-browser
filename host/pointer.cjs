@@ -13,6 +13,9 @@ class Pointer {
     this.away = false;
     this.travelled = 0;
     this.doubts = 0;
+    this.turned = 0;
+    this.wheelDoubts = 0;
+    this.lastFelt = 0;
     this.lastUsed = 0;
     this.mouse = Number(process.env.BROWSER_MOUSE_FD) || 0;
     this.worker = new Worker(path.join(__dirname, 'pointer-worker.cjs'), { workerData: { mouse: this.mouse } });
@@ -25,11 +28,31 @@ class Pointer {
         case 'by': page?.moveBy(message.x, message.y); break;
         case 'travelled': this.lastUsed = performance.now(); if (this.system) this.travelled += message.distance; break;
         case 'scroll': page?.setScroll(message.speed); break;
+        case 'turned': this.turned += 1; break;
       }
     });
   }
 
   send(message) { this.worker.postMessage(message); }
+
+  // A page felt the wheel. How far one notch goes differs between systems.
+  felt(size) {
+    this.lastFelt = performance.now();
+    this.turned = 0;
+    this.wheelDoubts = 0;
+    if (size >= 20 && size <= 400 && size !== this.notch) { this.notch = size; this.send({ t: 'wheel', on: !!this.wheeling, size }); }
+  }
+
+  // The virtual mouse's wheel is the one way to scroll that never waits for the page
+  get canWheel() { return this.system && this.wheelDoubts < 3; }
+
+  wheel(on) { this.wheeling = on; this.send({ t: 'wheel', on }); }
+
+  // Called when the page responds again. If it never felt the wheel, use another way.
+  wheelDoubt() {
+    if (this.turned && performance.now() - this.lastFelt > 3000) this.wheelDoubts += 1;
+    this.turned = 0;
+  }
 
   get system() { return this.allowed && this.available; }
 
