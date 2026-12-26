@@ -8,9 +8,28 @@ import re
 import shutil
 import time
 
-TROUBLE = re.compile(r"fenced register|a[67]xx|gmu_|ufshcd|\bufs\b.*(err|fail|abort|timeout)|external abort|I/O error|remounted read-only|rcu.*stall|out of memory|oom[-_ ]?kill|killed process|systemd-oomd|earlyoom|page allocation failure|hangcheck|gpu.{0,40}(fault|hang|reset|recover|timeout)|adreno|\bgmu\b|"
+TROUBLE = re.compile(r"fenced register|a[67]xx|gmu_|HPWR_DISABLED failed|scheduling while atomic|ufshcd.*(err|fail|abort|timeout)|\bufs\b.*(err|fail|abort|timeout)|external abort|I/O error|remounted read-only|rcu.*stall|out of memory|oom[-_ ]?kill|killed process|systemd-oomd|earlyoom|page allocation failure|hangcheck|gpu.{0,40}(fault|hang|reset|recover|timeout)|adreno|\bgmu\b|"
                      r"msm_dpu.*(error|timeout)|vblank.*tim|device.lost|lockup|hung.task|blocked for more than|watchdog|kernel panic|\boops\b|call trace|thermal.*(critical|shutdown)|"
                      r"(gamescope|steam).*(segfault|core dump|dumped core|abort)", re.I)
+# Said at every start or every time the device sleeps, and means nothing
+HARMLESS = re.compile(r"OOM killer (dis|en)abled|sync_state\(\) pending|using dummy regulator|adreno_request_fw|firmware load for qcom/a7|kernel/(nmi_|soft_)?watchdog|Adding to iommu group", re.I)
+
+
+def shorten(lines):
+    """Lines that only repeat an earlier one with another time become one line with a count."""
+    result, last, count = [], None, 0
+    for line in lines:
+        words = line.split(" ", 1)[-1]
+        if words == last:
+            count += 1
+            continue
+        if count:
+            result.append(f"  ... {count} more like that")
+        result.append(line)
+        last, count = words, 0
+    if count:
+        result.append(f"  ... {count} more like that")
+    return result
 
 
 def read(path):
@@ -177,7 +196,7 @@ class Watch:
         command = ["systemd-run", "--user", "--pipe", "--wait", "--quiet", "--collect", f"--unit={unit}", "journalctl", "--no-pager", "-q", "-k", "-f", "-n", "0", "-o", "cat"]
         if not shutil.which(command[0]):
             return
-        process, written = None, 0
+        process, written, said = None, 0, {}
         try:
             # One that a killed plugin left behind
             await self.stop_unit(unit)
@@ -186,7 +205,11 @@ class Watch:
             async for line in process.stdout:
                 line = line.decode(errors="replace").strip()
                 # Some faults repeat endlessly, and the first ones say it all
-                if TROUBLE.search(line) and written < 300:
+                if not TROUBLE.search(line) or HARMLESS.search(line) or written >= 400:
+                    continue
+                now = time.monotonic()
+                if now - said.get(line[:60], -9) >= 2:
+                    said[line[:60]] = now
                     written += 1
                     await asyncio.get_running_loop().run_in_executor(None, self.write, {"time": time.strftime("%T"), "kernel": line[:300]})
         except (OSError, ValueError):
@@ -256,8 +279,10 @@ class Watch:
                 parts += [f"== Start {boot}: no system log", ""]
                 continue
             everything = (await self.journal("-b", str(boot), "-p", "warning", "-n", "3000")).splitlines()
-            trouble = [line for line in dict.fromkeys(kernel + everything) if TROUBLE.search(line)]
-            parts += [f"== Start {boot}: signs of trouble ({len(trouble)})", *trouble[-60:], "-- last kernel lines", *kernel[-25:], ""]
+            trouble = [line for line in dict.fromkeys(kernel + everything) if TROUBLE.search(line) and not HARMLESS.search(line)]
+            # The chatter of the vibration motor hides everything else
+            useful = shorten(line for line in kernel if "haptics_enable_play" not in line and " audit: " not in line)
+            parts += [f"== Start {boot}: signs of trouble ({len(trouble)})", *shorten(trouble)[-60:], "-- last kernel lines", *useful[-25:], ""]
         if self.why:
             parts += ["== Why parts of the system log are missing", *self.why[:12], ""]
         target = Path(target)
