@@ -3,6 +3,7 @@ import { StorageOverview, storage } from './Files'
 import { settingsManager } from './SettingsManager'
 import { tabManager } from './TabManager'
 import { note } from '../lib/diagnostics'
+import { thumbnails } from '../lib/thumbnail'
 import { ReturnPath, historyOf } from '../lib/returnPath'
 
 export interface AppChoice { id: string, name: string }
@@ -48,6 +49,7 @@ class ExternalApps {
         for (let i = 0; i < missing.length; i += 24) {
             const some = missing.slice(i, i + 24)
             const found = await call<{ [id: string]: string | null }>('icons', { app_ids: some }).catch((): { [id: string]: string | null } => ({}))
+            await thumbnails(found)
             some.forEach(id => this.icons.set(id, found[id] ?? null))
             onSome()
         }

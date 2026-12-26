@@ -1,4 +1,5 @@
 import { backendService } from './BackendService'
+import { thumbnails } from '../lib/thumbnail'
 import { toaster } from '../lib/toaster'
 
 export interface StoreApp { id: string, name: string, summary: string, developer: string, installed: boolean }
@@ -32,6 +33,7 @@ class Store {
         const missing = ids.filter(id => !this.icons.has(id))
         if (!missing.length) return
         const found = await call<{ [id: string]: string | null }>('icons', { app_ids: missing }).catch((): { [id: string]: string | null } => ({}))
+        await thumbnails(found)
         missing.forEach(id => this.icons.set(id, found[id] ?? null))
         this.changed()
     }

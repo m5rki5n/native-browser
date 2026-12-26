@@ -45,9 +45,10 @@ def clean_environment():
     # Decky is a system service, so nothing tells it where the user's own services are
     runtime = f"/run/user/{os.getuid()}"
     if os.path.isdir(runtime):
-        environment.setdefault("XDG_RUNTIME_DIR", runtime)
+        # Not the ones of whoever started Decky
+        environment["XDG_RUNTIME_DIR"] = runtime
         if os.path.exists(f"{runtime}/bus"):
-            environment.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+            environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime}/bus"
     return environment
 
 

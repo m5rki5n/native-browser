@@ -90,7 +90,6 @@ export const HomePage: VFC<{ tabManager: TabManager, tabHandler: BrowserTabHandl
                 .nb-card.gpfocus, .nb-app.gpfocus, .nb-drive.gpfocus { transform: scale(1.03); z-index: 1; }
                 .nb-card:active, .nb-app:active, .nb-drive:active { transform: scale(.98); }
                 .nb-file.DialogButton { transition: background-color .12s, color .12s; }
-                .nb-app img { animation: nb-in .25s ease-out; }
                 .nb-fill > div { transition: width .5s cubic-bezier(.2, .7, .3, 1); }
                 .nb-offers { display: flex; flex-direction: column; gap: 2px; max-width: 720px; margin: -4px auto 14px; animation: nb-up .16s ease-out; }
                 .nb-offer.DialogButton { display: flex !important; align-items: center; gap: 12px; height: 38px; width: 100%; padding: 0 14px; text-align: left; font-size: 14px; }

@@ -16,7 +16,7 @@ button.on { background: #1a9fff; color: #fff; }
 <script nonce="NONCE">
 const $ = (id) => document.getElementById(id);
 let size = 16; try { size = Number(localStorage.getItem('terminal-size')) || 16; } catch {}
-const terminal = new Terminal({ fontSize: size, fontFamily: 'ui-monospace, "Noto Sans Mono", "DejaVu Sans Mono", monospace', scrollback: 5000, cursorBlink: true, theme: { background: '#000000', foreground: '#dcdedf', selectionBackground: '#1a9fff66' } });
+const terminal = new Terminal({ fontSize: size, fontFamily: 'ui-monospace, "Noto Sans Mono", "DejaVu Sans Mono", monospace', scrollback: 5000, cursorBlink: false, theme: { background: '#000000', foreground: '#dcdedf', selectionBackground: '#1a9fff66' } });
 const fit = new FitAddon.FitAddon(); terminal.loadAddon(fit); terminal.open($('screen')); fit.fit();
 let socket, over = false, control = false;
 const bytes = new TextEncoder();
