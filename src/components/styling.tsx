@@ -74,6 +74,17 @@ export const BrowserStyling: VFC<{}> = () => {
        leave it hidden behind the page, so restore Steam's default positioning while the browser is shown. */
     .${virtualKeyboardContainerClasses.VirtualKeyboardContainer} {
         position: relative !important;
+        animation: none !important;
+    }
+    /* Steam lets the keyboard slide in over what is there and makes room for it at the end. Over a web page that slide is
+       hidden, so only the bottom bar would vanish, and the keyboard would pop up later. Make room first, and be quick. */
+    div:has(> .${virtualKeyboardContainerClasses.VirtualKeyboardContainer}) {
+        animation: none !important;
+    }
+    .${virtualKeyboardContainerClasses.VirtualKeyboardContainer}::before,
+    .${virtualKeyboardContainerClasses.VirtualKeyboardContainer} > * {
+        animation-duration: .2s !important;
+        animation-timing-function: cubic-bezier(.15, .75, .3, 1) !important;
     }` : ''}
     `}
     </style>
