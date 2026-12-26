@@ -4,10 +4,12 @@ import asyncio
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
 import sys
+import time
 
 import aiohttp
 import aiohttp.web
@@ -38,17 +40,30 @@ managers = {name: SettingsManager(name=name, settings_directory=settings_directo
 logger = decky_plugin.logger
 
 
+environments = []
+
+
+def complete_environments():
+    """Decky can start before the user's own services do, so what they need is added once they are there."""
+    runtime = f"/run/user/{os.getuid()}"
+    if not os.path.exists(f"{runtime}/bus"):
+        return False
+    for environment in environments:
+        environment.update(XDG_RUNTIME_DIR=runtime, DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+    return True
+
+
+async def wait_for_session():
+    while not complete_environments():
+        await asyncio.sleep(2)
+
+
 def clean_environment():
     """Drop the library paths Decky's bundled Python leaks into host programs."""
     environment = {key: value for key, value in os.environ.items()
                    if key not in {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD"}}
-    # Decky is a system service, so nothing tells it where the user's own services are
-    runtime = f"/run/user/{os.getuid()}"
-    if os.path.isdir(runtime):
-        # Not the ones of whoever started Decky
-        environment["XDG_RUNTIME_DIR"] = runtime
-        if os.path.exists(f"{runtime}/bus"):
-            environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime}/bus"
+    environments.append(environment)
+    complete_environments()
     return environment
 
 
@@ -60,6 +75,7 @@ updates = Updates(plugin_directory)
 tools = Tools(files, clean_environment())
 suggestions = Suggestions()
 store = Store(files.home, runtime_directory / "store", clean_environment())
+environments.append(store.environment)
 
 
 class Bridge:
@@ -92,7 +108,8 @@ class Bridge:
         self.tasks.append(asyncio.create_task(tools.tidy()))
         self.ready.set()
         self.tasks.append(asyncio.create_task(self.run_helper()))
-        self.tasks.append(asyncio.create_task(self.watch.run()))
+        self.watch.session = asyncio.create_task(wait_for_session())
+        self.tasks += [self.watch.session, asyncio.create_task(self.watch.run())]
 
     async def stop(self):
         for task in self.tasks:
@@ -284,6 +301,9 @@ class Plugin:
 
     async def note(self, text: str):
         logger.info("interface: %s", str(text)[:1000])
+        if bridge:
+            # Reports get shared, so no names of websites
+            bridge.watch.notes.append(f"{time.strftime('%T')} {re.sub(r'[\w-]+([.][\w-]+)+', '…', str(text)[:100])}")
 
     async def files(self, action: str, arguments: dict):
         actions = {"list", "create", "rename", "place", "remove", "extract", "share", "progress", "cancel", "launch", "create_text", "compress"}

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { Connection } = require('./cdp.cjs');
+const keys = require('./keys.cjs');
 const { warmUp, isAdvertisingPopup, filterRequest, cosmeticStyles, pageScriptlets, isYouTubeAdSurface, startFilterUpdates } = require('./adblock.cjs');
 const { filterYouTubePlayerAds } = require('./youtube.cjs');
 const { Downloads, isDownload } = require('./downloads.cjs');
@@ -549,6 +550,16 @@ class Tab {
     if (names[command]) return this.connection.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: [names[command]] }).catch(() => {});
   }
 
+  // One key after the other, also when the page is slow
+  type(key) {
+    if (this.standingBack) return tell({ t: 'plain-type', id: this.id, key });
+    if (this.typing > 500) return;
+    this.typing = (this.typing ?? 0) + 1;
+    this.typed = (this.typed ?? Promise.resolve()).then(async () => {
+      for (const [method, params] of keys.press(key)) await this.connection.send(method, params);
+    }).catch(() => {}).then(() => { this.typing -= 1; });
+  }
+
   async saveFile(url) {
     const { cookies = [] } = await this.connection.send('Network.getCookies', { urls: [url] }).catch(() => ({}));
     const { result } = await this.connection.send('Runtime.evaluate', { expression: 'navigator.userAgent' }).catch(() => ({}));
@@ -744,6 +755,7 @@ const commands = {
     connection.close();
     tell({ t: 'memory', id: tab.id, url: target.url, host: hostname(target.url) });
   },
+  type: ({ id, key }) => tabs.get(id)?.type(key),
   back: ({ id }) => { const tab = tabs.get(id); return tab?.standingBack ? tell({ t: 'plain-back', id }) : tab?.back(); },
   leave: async ({ id }) => {
     const tab = tabs.get(id);

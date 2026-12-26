@@ -172,6 +172,9 @@ export class TabManager {
             case 'fullscreen':
                 tab?.onFullscreen(message.on)
                 break
+            case 'plain-type':
+                if (message.key) tab?.typeSteamsWay(message.key)
+                break
             case 'plain-back':
                 tab?.browser.m_browserView.GoBack()
                 break
@@ -344,8 +347,21 @@ export class TabManager {
             if (!result) throw new Error(error)
             const open = this.tabHandlers.find(tab => tab.page.url === result)
             if (open) this.setActiveTabById(open.id)
-            else void this.createTab(result, undefined, this.activeTab)
+            else await this.createTab(result, undefined, this.activeTab)
+            if (kind === 'terminal') void this.showKeyboardFor(result)
         } catch (e: any) { toaster.show(kind === 'edit' ? 'Could not edit it' : 'Could not open a terminal', e.message) }
+    }
+
+    /** A terminal is for typing, so its keyboard opens by itself once it is there */
+    private async showKeyboardFor(url: string) {
+        for (let i = 0; i < 60; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100))
+            const tab = this.getActiveTabHandler()
+            if (tab?.page.url !== url || !tab.hasTarget || tab.loading || !this.isShown) continue
+            await new Promise(resolve => setTimeout(resolve, 350))
+            if (this.isShown && this.getActiveTabHandler() === tab) tab.focusPageText()
+            return
+        }
     }
 
     private rememberIcon(site: string, icon: string) {

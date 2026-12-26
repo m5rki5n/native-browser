@@ -59,7 +59,7 @@ export default class BrowserTabHandler {
     zoom = 1
     rememberTimer?: ReturnType<typeof setTimeout>
     constructor(id: string, browser: BrowserInternal, tabManager: TabManager, onCancelType = OnCancelType.NONE) {
-        maxLifetimeReplacePatch(browser.m_refKeyboard, 'ShowVirtualKeyboard', () => { }, 3000, { singleShot: true }); //prevent virtual keyboard from displaying when starting browser for whatever reason
+        this.prepareKeyboard(browser, tabManager.windowRouter?.VirtualKeyboardManager)
         /**
          * Broswer class subscribes Browser.OnFinishRequest to this message which should call
          *  setTimeout(() => {
@@ -348,11 +348,75 @@ export default class BrowserTabHandler {
         return pointer.visibleIn === this.id
     }
 
+    private wantsKeyboard = false
+
+    /**
+     * For each letter, Steam's keyboard takes the focus away from a page, gives it back, and is then told to open again.
+     * Typing quickly, or a page that loses its focus for a moment, could make that go on without end. So letters go
+     * straight to the page here, and the keyboard opens and closes only when that changes something.
+     */
+    private prepareKeyboard(browser: BrowserInternal, manager: any) {
+        let keyboard = browser.m_refKeyboard as any
+        if (typeof manager?.CreateVirtualKeyboardRef === 'function') {
+            try { keyboard = manager.CreateVirtualKeyboardRef({ onTextEntered: (key: string) => this.type(key) }) } catch { }
+        }
+        if (!keyboard) return
+        const { ShowVirtualKeyboard: show, HideVirtualKeyboard: hide } = keyboard
+        const born = performance.now()
+        let closing: ReturnType<typeof setTimeout> | undefined
+        let shown: number[] = []
+        let first = true
+        keyboard.ShowVirtualKeyboard = () => {
+            clearTimeout(closing)
+            closing = undefined
+            const wanted = this.wantsKeyboard
+            this.wantsKeyboard = false
+            if (keyboard.BIsActive?.()) return
+            const now = performance.now()
+            // Some pages select a text box while they open. Nobody asked for the keyboard then.
+            if (!wanted && first && now - born < 3000) { first = false; return }
+            shown = shown.filter(time => now - time < 4000)
+            if (!wanted && shown.length >= 3) {
+                if (shown.length === 3) note('the keyboard kept opening, stopped that')
+                shown.push(now)
+                return
+            }
+            shown.push(now)
+            show()
+        }
+        keyboard.HideVirtualKeyboard = () => {
+            closing ??= setTimeout(() => {
+                closing = undefined
+                // Another text field may have it by now
+                if (keyboard.BIsActive?.() !== false) hide()
+            }, 200)
+        }
+        browser.m_refKeyboard = keyboard
+        // Shows up in problem reports
+        let changes = 0
+        let since = performance.now()
+        browser.m_browserView.on('focus-changed', () => {
+            changes += 1
+            if (performance.now() - since < 5000) return
+            if (changes > 40) note(`the page's focus changed ${changes} times`)
+            changes = 0
+            since = performance.now()
+        })
+    }
+
+    private type(key: string) {
+        if (this.hasTarget && !this.hasNativeControls && host.send({ t: 'type', id: this.id, key })) return
+        this.typeSteamsWay(key)
+    }
+
+    typeSteamsWay(key: string) { (this.browser as any).OnVirtualKeyboardPress?.(key) }
+
     /**
      * Steam opens the keyboard by itself when a text box gains focus, but not for one the page had already focused.
      * Opening it for this tab also points typing at the page instead of the address bar, with nothing to redraw.
      */
     focusPageText() {
+        this.wantsKeyboard = true
         const keyboard = this.browser.m_refKeyboard as any
         // @ts-ignore
         if (!this.navNode?.BFocusWithin?.()) this.takeFocus()

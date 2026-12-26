@@ -43,6 +43,8 @@ export class PageInput {
 
     lend() { this.lent = true }
 
+    private reclaims: number[] = []
+
     start() {
         const controller = navigation()
         if (typeof controller?.SetCatchAllGamepadInput === 'function') {
@@ -134,6 +136,15 @@ export class PageInput {
         if (!now && !pointer.moving && typing instanceof (element.ownerDocument.defaultView as any).HTMLInputElement && !element.contains(typing)) return
         if (!now && performance.now() - this.lastReclaim < 100) return
         this.lastReclaim = performance.now()
+        // If something else keeps taking it, going on would only wear out the whole interface
+        if (!now && !pointer.moving) {
+            this.reclaims = this.reclaims.filter(time => this.lastReclaim - time < 4000)
+            if (this.reclaims.length >= 8) {
+                if (this.reclaims.length === 8) { this.reclaims.push(this.lastReclaim); note('something keeps taking the selection, leaving it') }
+                return
+            }
+            this.reclaims.push(this.lastReclaim)
+        }
         if (active && active !== area) area.Activate?.(true)
         page.takeFocus()
         const after = area.GetLastFocusedNode?.()?.Element

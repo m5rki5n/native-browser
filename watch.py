@@ -62,8 +62,8 @@ class Programs:
         """Steam's interface has many programs of the same name, each with a job of its own."""
         if "webhelper" not in name:
             return name
-        match = re.search(r"--type=([\w-]+)", read(folder / "cmdline"))
-        return f"{name}:{match[1] if match else 'main'}"
+        kinds = re.findall(r"--type=([\w-]+)", read(folder / "cmdline")) or ["main"]
+        return f"{name}:{next((kind for kind in reversed(kinds) if kind != 'zygote'), 'zygote')}"
 
     def look(self, count=6):
         page, tick = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_CLK_TCK")
@@ -104,6 +104,9 @@ class Watch:
         self.programs = Programs()
         self.why = []
         self.kernel = None
+        self.session = None
+        # What the interface did lately. Goes into the record together with the next look at the system.
+        self.notes = []
         self.last_help = 0.0
 
     def begin(self):
@@ -141,6 +144,9 @@ class Watch:
         now = memory()
         line = {"time": time.strftime("%T"), "shown": self.shown, "app": self.app, "check": self.standing, "free": now["free"], "swapfree": now["swapfree"],
                 "wait": [pressure(kind) for kind in ("memory", "cpu", "io")], "load": read("/proc/loadavg").split(" ")[0], **self.programs.look()}
+        if self.notes:
+            notes, self.notes = self.notes, []
+            line["did"] = notes[-12:] if len(notes) <= 12 else [f"{len(notes)} things", *notes[-12:]]
         return now, line
 
     async def run(self):
@@ -192,6 +198,8 @@ class Watch:
 
     async def follow(self):
         """Keeps what the kernel complains about right now. The system's own log loses its last minutes when the power is cut."""
+        if self.session:
+            await asyncio.wait({self.session})
         unit = "native-browser-kernel-log.service"
         command = ["systemd-run", "--user", "--pipe", "--wait", "--quiet", "--collect", f"--unit={unit}", "journalctl", "--no-pager", "-q", "-k", "-f", "-n", "0", "-o", "cat"]
         if not shutil.which(command[0]):

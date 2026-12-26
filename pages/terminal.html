@@ -24,7 +24,7 @@ const send = (words) => { if (socket?.readyState === 1) socket.send(bytes.encode
 const measure = () => { fit.fit(); if (socket?.readyState === 1) socket.send(JSON.stringify({ rows: terminal.rows, columns: terminal.cols })); };
 function connect() {
   socket = new WebSocket(location.href.replace(/^http/, 'ws') + 'socket'); socket.binaryType = 'arraybuffer';
-  socket.onopen = () => { terminal.reset(); measure(); };
+  socket.onopen = () => { terminal.reset(); measure(); terminal.focus(); };
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') { terminal.write(new Uint8Array(data)); return; }
     over = true; terminal.write('\r\n\x1b[90mThe shell has ended. Close this tab with X.\x1b[0m\r\n');
