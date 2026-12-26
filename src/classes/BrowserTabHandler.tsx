@@ -11,8 +11,11 @@ import { FallbackSearchModal } from '../components/FallbackSearchModal'
 import { searchBarState } from '../patches/searchBarPatch'
 import { host } from './Host'
 import { note } from '../lib/diagnostics'
+import { activateArea } from '../lib/focus'
+import { rollOver } from '../lib/keyboardRoll'
+import { virtualKeyboardContainerClasses } from '../lib/staticClasses'
 import { pointer } from './Pointer'
-import { killBrowser, maxLifetimeReplacePatch } from '../lib/utils'
+import { killBrowser } from '../lib/utils'
 import { ReactElement } from 'react'
 import { SP_Window } from '../init'
 
@@ -349,6 +352,36 @@ export default class BrowserTabHandler {
     }
 
     private wantsKeyboard = false
+    /** Its keyboard is there already, but the page is not. What is typed meanwhile waits in "early". */
+    opening = false
+    private early: string[] = []
+    onOpened?: () => void
+
+    /** For pages that are there to type in. Shows the keyboard at once and the page when it is ready. */
+    async openForTyping(url: string) {
+        this.opening = true
+        let until = performance.now() + 8000
+        // Without the helper nothing tells when the page is there
+        void this.ready?.then(() => { if (!this.hasTarget) until = performance.now() + 1200 })
+        const view = this.manager.windowRouter?.BrowserWindow as Window | undefined
+        const keyboard = virtualKeyboardContainerClasses && `.${virtualKeyboardContainerClasses.VirtualKeyboardContainer} > *`
+        const mine = () => this.manager.isShown && this.manager.activeTab === this.id
+        // Once the empty tab is on screen, or that would take the controller away from the keyboard again
+        await sleep(40)
+        if (mine()) this.focusPageText()
+        while (performance.now() < until && (this.page.url !== url || !this.hasTarget || this.loading)) {
+            await sleep(40)
+            const { BIsActive } = this.browser.m_refKeyboard as any
+            if (keyboard && mine() && BIsActive?.()) activateArea(view?.document.querySelector(keyboard))
+        }
+        await sleep(60)
+        this.opening = false
+        this.onOpened?.()
+        this.early.splice(0).forEach(key => this.type(key))
+        // Closed in the meantime means it should stay closed
+        await sleep(60)
+        if (keyboard && mine() && (this.browser.m_refKeyboard as any).BIsActive?.()) activateArea(view?.document.querySelector(keyboard))
+    }
 
     /**
      * For each letter, Steam's keyboard takes the focus away from a page, gives it back, and is then told to open again.
@@ -385,6 +418,8 @@ export default class BrowserTabHandler {
             show()
         }
         keyboard.HideVirtualKeyboard = () => {
+            // A page that is still loading has no text field yet
+            if (this.opening) return
             closing ??= setTimeout(() => {
                 closing = undefined
                 // Another text field may have it by now
@@ -392,6 +427,7 @@ export default class BrowserTabHandler {
             }, 200)
         }
         browser.m_refKeyboard = keyboard
+        rollOver(browser.m_browserView, () => this.manager?.windowRouter?.BrowserWindow, () => !!keyboard.BIsActive?.())
         // Shows up in problem reports
         let changes = 0
         let since = performance.now()
@@ -405,6 +441,7 @@ export default class BrowserTabHandler {
     }
 
     private type(key: string) {
+        if (this.opening) { this.early.push(key); return }
         if (this.hasTarget && !this.hasNativeControls && host.send({ t: 'type', id: this.id, key })) return
         this.typeSteamsWay(key)
     }

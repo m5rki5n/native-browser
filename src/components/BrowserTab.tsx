@@ -38,8 +38,11 @@ const PageTab: VFC<BrowserTabProps> = (props: BrowserTabProps) => {
     const browserMountAnimation = useContext(BrowserMountAnimationContext)
     if (!browserMountAnimation.done) return <></>;
 
+    const [opening, setOpening] = useState(tabHandler.opening)
     useEffect(() => {
-        return () => clearNavNode()
+        tabHandler.onOpened = () => setOpening(false)
+        setOpening(tabHandler.opening)
+        return () => { tabHandler.onOpened = undefined; clearNavNode() }
     }, [])
 
     const element = (
@@ -79,7 +82,7 @@ const PageTab: VFC<BrowserTabProps> = (props: BrowserTabProps) => {
             <BrowserContainer
                 browser={browser}
                 className={browserClasses?.ExternalBrowserContainer}
-                visible={tabManager.activeTab === tabId}
+                visible={tabManager.activeTab === tabId && !opening}
                 hideForModals={true}
                 external={true}
                 displayURLBar={false}

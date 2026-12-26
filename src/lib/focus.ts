@@ -19,6 +19,12 @@ function entryFor(element: Element, entry: any, depth = 0): any {
     return undefined
 }
 
+/** Gives the controller to the focus area around an element */
+export function activateArea(element: Element | null | undefined) {
+    const area = areaOf(element ?? null)
+    if (area && area.WindowContext?.m_LastActiveNavTree !== area && !area.BIsActive?.()) area.Activate?.(true)
+}
+
 export function focusElement(element: HTMLElement | null | undefined) {
     if (!element) return
     const entry = entryFor(element, areaOf(element)?.Root)

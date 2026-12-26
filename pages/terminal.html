@@ -20,11 +20,13 @@ const terminal = new Terminal({ fontSize: size, fontFamily: 'ui-monospace, "Noto
 const fit = new FitAddon.FitAddon(); terminal.loadAddon(fit); terminal.open($('screen')); fit.fit();
 let socket, over = false, control = false;
 const bytes = new TextEncoder();
-const send = (words) => { if (socket?.readyState === 1) socket.send(bytes.encode(words)); };
+// What is typed before the connection is there waits for it
+let early = '';
+const send = (words) => { if (socket?.readyState === 1) socket.send(bytes.encode(words)); else if (!over) early += words; };
 const measure = () => { fit.fit(); if (socket?.readyState === 1) socket.send(JSON.stringify({ rows: terminal.rows, columns: terminal.cols })); };
 function connect() {
   socket = new WebSocket(location.href.replace(/^http/, 'ws') + 'socket'); socket.binaryType = 'arraybuffer';
-  socket.onopen = () => { terminal.reset(); measure(); terminal.focus(); };
+  socket.onopen = () => { terminal.reset(); measure(); terminal.focus(); const words = early; early = ''; if (words) send(words); };
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') { terminal.write(new Uint8Array(data)); return; }
     over = true; terminal.write('\r\n\x1b[90mThe shell has ended. Close this tab with X.\x1b[0m\r\n');
@@ -47,6 +49,8 @@ $('smaller').onclick = () => grow(-2); $('larger').onclick = () => grow(2);
 $('screen').addEventListener('pointerup', () => { if (terminal.hasSelection()) return; terminal.textarea.blur(); terminal.focus(); });
 // A button must not take the focus, or Steam's keyboard closes
 for (const button of document.querySelectorAll('button')) for (const type of ['pointerdown', 'mousedown']) button.addEventListener(type, (event) => event.preventDefault());
-new ResizeObserver(measure).observe($('screen'));
+// While the keyboard rolls in, the size changes many times. The shell only needs to know the last one.
+let settling;
+new ResizeObserver(() => { clearTimeout(settling); settling = setTimeout(measure, 50); }).observe($('screen'));
 connect();
 </script></body></html>

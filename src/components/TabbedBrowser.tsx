@@ -1,3 +1,4 @@
+import { keepBottomBar } from '../lib/keyboardRoll'
 import { VFC, createContext, useEffect, useState } from "react"
 import { Navigation, Tabs } from "decky-frontend-lib"
 import { TabManager } from "../classes/TabManager"
@@ -66,6 +67,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
         let menu = 0
         const restoreCursor = keepCursorVisible()
         const releaseLinks = tabManager.keepLinks()
+        const releaseBar = keepBottomBar(tabManager.windowRouter, () => tabManager.isShown)
         const { pageInput } = tabManager
         pageInput.start()
         let native = false
@@ -104,6 +106,7 @@ export const TabbedBrowser: VFC<TabbedBrowserProps> = ({ tabManager }) => {
             hideTabLabel()
             pageInput.stop()
             restoreCursor()
+            releaseBar()
             tabManager.tabHandlers.forEach(tab => {
                 if (!tab.fullscreen) return
                 host.send({ t: 'leave-fullscreen', id: tab.id })

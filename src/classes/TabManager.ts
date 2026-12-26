@@ -46,7 +46,7 @@ export class TabManager {
         this.defaultSearchEngine = SearchEngine.GOOGLE
     }
 
-    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string, referrer?: string, tool?: BrowserTabHandler['tool']) => {
+    createTab = async (Url?: string, onCancelType = OnCancelType.NONE, openerId?: string, filesFolder?: string, referrer?: string, tool?: BrowserTabHandler['tool'], typing = false) => {
         // Without a page to fade, everything below has to happen at once
         if (!this.closing && this.fadesOut) await this.leavePage()
         const id = uuidv4()
@@ -73,6 +73,10 @@ export class TabManager {
             tabHandler.onSetTitle('')
             tabHandler.showPageLayer(false)
         } else {
+            if (typing) {
+                void tabHandler.openForTyping(url)
+                this.onNewTab?.()
+            }
             await tabHandler.ready
             // Sites often send visitors who come from nowhere to their home page
             if (!(referrer && tabHandler.hasTarget && host.send({ t: 'visit', id, url, referrer }))) browser.LoadURL(url)
@@ -347,21 +351,8 @@ export class TabManager {
             if (!result) throw new Error(error)
             const open = this.tabHandlers.find(tab => tab.page.url === result)
             if (open) this.setActiveTabById(open.id)
-            else await this.createTab(result, undefined, this.activeTab)
-            if (kind === 'terminal') void this.showKeyboardFor(result)
+            else await this.createTab(result, undefined, this.activeTab, undefined, undefined, undefined, kind === 'terminal')
         } catch (e: any) { toaster.show(kind === 'edit' ? 'Could not edit it' : 'Could not open a terminal', e.message) }
-    }
-
-    /** A terminal is for typing, so its keyboard opens by itself once it is there */
-    private async showKeyboardFor(url: string) {
-        for (let i = 0; i < 60; i++) {
-            await new Promise(resolve => setTimeout(resolve, 100))
-            const tab = this.getActiveTabHandler()
-            if (tab?.page.url !== url || !tab.hasTarget || tab.loading || !this.isShown) continue
-            await new Promise(resolve => setTimeout(resolve, 350))
-            if (this.isShown && this.getActiveTabHandler() === tab) tab.focusPageText()
-            return
-        }
     }
 
     private rememberIcon(site: string, icon: string) {

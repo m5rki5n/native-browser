@@ -83,8 +83,17 @@ export const BrowserStyling: VFC<{}> = () => {
     }
     .${virtualKeyboardContainerClasses.VirtualKeyboardContainer}::before,
     .${virtualKeyboardContainerClasses.VirtualKeyboardContainer} > * {
-        animation-duration: .2s !important;
-        animation-timing-function: cubic-bezier(.15, .75, .3, 1) !important;
+        animation: nb-keyboard .22s cubic-bezier(.2, .7, .3, 1) !important;
+    }
+    @keyframes nb-keyboard { from { transform: translateY(100%) } }
+    /* The bottom bar stays until the keyboard has rolled over it */
+    body:has(.${virtualKeyboardContainerClasses.VirtualKeyboardContainer}) #Footer {
+        z-index: 5000 !important;
+        animation: nb-covered 0s .24s forwards;
+    }
+    @keyframes nb-covered { to { visibility: hidden } }
+    body:has(.${virtualKeyboardContainerClasses.VirtualKeyboardContainer}) .${classes.tabbedBrowserContainer} .${gamepadTabbedPageClasses.TabContentsScroll} {
+        bottom: 0;
     }` : ''}
     `}
     </style>
